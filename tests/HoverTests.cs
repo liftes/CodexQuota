@@ -334,6 +334,20 @@ internal static class HoverTests
                 var cell_ = child_ as Border;
                 if (cell_ != null && Object.Equals(cell_.Tag, DateTime.Today.AddDays(-1))) yesterday_ = cell_;
             }
+            var large_ = new TokenUsageSnapshot { TodayCheckComplete = true };
+            large_.Days[DateTime.Today.ToString("yyyy-MM-dd")] = new TokenTotals { Total=4503545, Input=4494000, Output=9545 };
+            var probe_ = new QuotaCardView(new HoverAppearance { TokenExpansionLevel=2 },true,null,null,null);
+            probe_.UpdateUsage(large_);
+            var map_ = (Grid)FindNamed(probe_,"TokenHeatmap");
+            string tip_ = null;
+            foreach (Border cell_ in System.Linq.Enumerable.OfType<Border>(map_.Children))
+                if (Object.Equals(cell_.Tag, DateTime.Today)) tip_ = (string)cell_.ToolTip;
+            Check(tip_ != null && tip_.EndsWith("\n总计  4,503,545 Tokens\n输入  4,494,000\n输出  9,545"), "All usage fields occupy separate lines.");
+            var tooltip_ = new ToolTip { Content=tip_ };
+            tooltip_.Measure(new Size(280,Double.PositiveInfinity));
+            var label_ = new TextBlock { Text=tip_, FontSize=tooltip_.FontSize, FontFamily=tooltip_.FontFamily };
+            label_.Measure(new Size(Double.PositiveInfinity,Double.PositiveInfinity));
+            Check(label_.DesiredSize.Width+30<=280 && tooltip_.DesiredSize.Height>=label_.DesiredSize.Height,"Four lines fit within the themed tooltip including padding.");
             var mouse_ = System.Windows.Input.Mouse.PrimaryDevice;
             yesterday_.RaiseEvent(new System.Windows.Input.MouseEventArgs(mouse_,0){RoutedEvent=UIElement.MouseEnterEvent});
             presenter_.Update("codex:5h", "Codex · 五小时额度", quota_, false);
