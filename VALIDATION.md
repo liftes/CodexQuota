@@ -46,3 +46,15 @@ v0.7.1 最近一次本地完整检查共 674 项通过：
 - 在干净目录解压发行 ZIP，启动、升级，确认配置保留和校验清单一致。
 
 发行说明应记录已验证的 Windows 版本、任务栏环境、DPI 和尚未验证的项目。
+## v0.8.1 性能验证
+
+2026-12-26 使用 `Build.ps1 -RunTests` 完成 12 组共 723 项检查。应用集成测试包含静态 120 次本地时钟更新（零次原生绘制）、100 次强制任务栏绘制的位图及控件复用、额度变化后的像素更新、诊断 CSV 和关闭来源后的连接释放。另在隔离目录验证了从 0.8.0.0 到 0.8.1.0 的更新与旧版备份。测试通过不能替代真实 Explorer 桌面及 24 小时内存稳定性验证。
+
+在退出已运行实例后，用 PowerShell 启动可选诊断：
+
+```powershell
+Start-Process .\Release\CodexQuota.exe -ArgumentList '--diagnostics', ('"' + (Join-Path $env:TEMP 'CodexQuota-v081.csv') + '"')
+```
+
+每 30 秒记录一次主进程资源指标，CSV 写入失败时停止采样而不阻断正常功能。建议先记录启动后 10 分钟的空闲基线，再分别测试 Codex、Gemini 和同时开启场景，进行 1 小时和 24 小时对照。比较 PrivateBytes、ManagedBytes、GdiObjects、UserObjects、Handles 走势，以及 CpuMilliseconds 差值 / 时间差（单逻辑核占用率）；WebView2 与 CLI 子进程需另外按进程树采样。验收目标：正常空闲内存趋于稳定、句柄不持续增加、静态圆环不重复呈现、任务栏位置与悬浮卡片继续可用。
+

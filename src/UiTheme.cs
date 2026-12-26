@@ -5,18 +5,25 @@ using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+using DrawingColor = System.Drawing.Color;
 
 namespace CodexQuota
 {
     public static class UiTheme
     {
         private static bool stylesInstalled;
+        private static bool adaptiveLight;
+        private static Color? lastTaskbarRgb;
+        private static bool lastFollowTaskbarColor;
         public static bool IsLight { get; private set; }
+        public static bool IsAdaptiveLight { get { return adaptiveLight; } }
         public static event Action ThemeChanged;
         public static void Apply(string mode)
         {
             bool isLight_ = mode == "Light" || (mode != "Dark" && ReadApplicationLightTheme());
             IsLight = isLight_;
+            adaptiveLight = isLight_;
             ResourceDictionary resources_ = Application.Current.Resources;
             SetBrush(resources_,"QuotaSurface",isLight_ ? "#FFF5F5F5" : "#FF232323");
             SetBrush(resources_,"QuotaText",isLight_ ? "#FF202020" : "#FFF0F0F0");
@@ -26,10 +33,9 @@ namespace CodexQuota
             SetBrush(resources_,"QuotaSelected",isLight_ ? "#FFD4E4F6" : "#FF3C526A");
             SetBrush(resources_,"QuotaAccent",isLight_ ? "#FF276FAB" : "#FF8EBCE8");
             SetBrush(resources_,"QuotaPreview",isLight_ ? "#FFE7E7E7" : "#FF161616");
-            SetBrush(resources_,"QuotaTooltipSurface",isLight_ ? "#FFF0F0F0" : "#FF2C2C2C");
-            SetBrush(resources_,"QuotaTooltipText",isLight_ ? "#FF151515" : "#FFF7F7F7");
-            SetBrush(resources_,"QuotaTooltipSecondary",isLight_ ? "#FF555555" : "#FFBDBDBD");
-            SetBrush(resources_,"QuotaTooltipBorder",isLight_ ? "#FFCBCBCB" : "#FF535353");
+            ApplyTooltipPalette(resources_, BuildBaseTooltipPalette(isLight_));
+            if (mode != "Light" && mode != "Dark" && lastFollowTaskbarColor && lastTaskbarRgb.HasValue)
+                ApplyAdaptiveTaskbarCore(resources_, lastTaskbarRgb, true);
             if (SystemParameters.HighContrast)
             {
                 resources_["QuotaSurface"] = SystemColors.WindowBrush;
@@ -47,6 +53,132 @@ namespace CodexQuota
             }
             Action changed_ = ThemeChanged;
             if (changed_ != null) changed_();
+        }
+        public static void ApplyAdaptiveTaskbar(Color? sampledRgb, bool followTaskbarColor)
+        {
+            if (Application.Current == null) return;
+            lastFollowTaskbarColor = followTaskbarColor;
+            if (sampledRgb.HasValue) lastTaskbarRgb = sampledRgb;
+            if (SystemParameters.HighContrast) return;
+            ResourceDictionary resources_ = Application.Current.Resources;
+            if (!followTaskbarColor)
+            {
+                adaptiveLight = IsLight;
+                SetBrush(resources_, "QuotaSurface", IsLight ? "#FFF5F5F5" : "#FF232323");
+                SetBrush(resources_, "QuotaText", IsLight ? "#FF202020" : "#FFF0F0F0");
+                SetBrush(resources_, "QuotaControl", IsLight ? "#FFFFFFFF" : "#FF343434");
+                SetBrush(resources_, "QuotaBorder", IsLight ? "#FF8C8C8C" : "#FF777777");
+                SetBrush(resources_, "QuotaHover", IsLight ? "#FFE3E8EE" : "#FF484F58");
+                SetBrush(resources_, "QuotaSelected", IsLight ? "#FFD4E4F6" : "#FF3C526A");
+                SetBrush(resources_, "QuotaPreview", IsLight ? "#FFE7E7E7" : "#FF161616");
+                ApplyTooltipPalette(resources_, BuildBaseTooltipPalette(IsLight));
+            }
+            else if (lastTaskbarRgb.HasValue)
+            {
+                ApplyAdaptiveTaskbarCore(resources_, lastTaskbarRgb, true);
+            }
+            else
+            {
+                return;
+            }
+            Action changed_ = ThemeChanged;
+            if (changed_ != null) changed_();
+        }
+        private static void ApplyAdaptiveTaskbarCore(ResourceDictionary resources, Color? sampledRgb, bool follow)
+        {
+            adaptiveLight = AdaptivePalette.IsLight(sampledRgb, adaptiveLight);
+            IsLight = adaptiveLight;
+            CardPalette basePalette_ = BuildBaseTooltipPalette(adaptiveLight);
+            AdaptivePaletteOptions options_ = new AdaptivePaletteOptions { FollowBar = follow, ProtectBg = true };
+            CardPalette adapted_ = AdaptivePalette.Build(basePalette_, sampledRgb, adaptiveLight, options_);
+            ApplyTooltipPalette(resources, adapted_);
+            // Also adapt the Settings window surfaces and neutral text for matching day/night contrast.
+            SetBrush(resources, "QuotaSurface", adapted_.Bg);
+            SetBrush(resources, "QuotaControl", adapted_.Panel);
+            SetBrush(resources, "QuotaBorder", adapted_.Border);
+            SetBrush(resources, "QuotaText", adapted_.Text);
+            SetBrush(resources, "QuotaHover", adaptiveLight ? "#FFDCE3EC" : "#FF3B4350");
+            SetBrush(resources, "QuotaSelected", adaptiveLight ? "#FFC8DAEE" : "#FF314459");
+            SetBrush(resources, "QuotaPreview", adapted_.Panel);
+            SetBrush(resources, "QuotaAccent", adaptiveLight ? "#FF276FAB" : "#FF8EBCE8");
+        }
+        public static void ApplyContextMenuTheme(Forms.ContextMenuStrip menu)
+        {
+            if (menu == null || Application.Current == null) return;
+            DrawingColor bg_ = ReadDrawingColor("QuotaTooltipSurface", DrawingColor.FromArgb(44, 44, 44));
+            DrawingColor fg_ = ReadDrawingColor("QuotaTooltipText", DrawingColor.FromArgb(245, 245, 245));
+            DrawingColor border_ = ReadDrawingColor("QuotaTooltipBorder", DrawingColor.FromArgb(83, 83, 83));
+            DrawingColor hover_ = ReadDrawingColor("QuotaHover", DrawingColor.FromArgb(64, 71, 82));
+            menu.BackColor = bg_;
+            menu.ForeColor = fg_;
+            menu.ShowImageMargin = false;
+            menu.Renderer = new AdaptiveMenuRenderer(bg_, fg_, border_, hover_);
+            foreach (Forms.ToolStripItem item_ in menu.Items)
+            {
+                item_.BackColor = bg_;
+                item_.ForeColor = fg_;
+            }
+        }
+        private static DrawingColor ReadDrawingColor(string key, DrawingColor fallback)
+        {
+            SolidColorBrush brush_ = Application.Current.Resources[key] as SolidColorBrush;
+            if (brush_ == null) return fallback;
+            Color c_ = brush_.Color;
+            return DrawingColor.FromArgb(c_.A, c_.R, c_.G, c_.B);
+        }
+        private sealed class AdaptiveMenuColorTable : Forms.ProfessionalColorTable
+        {
+            private readonly DrawingColor bg, border, hover;
+            internal AdaptiveMenuColorTable(DrawingColor bg, DrawingColor border, DrawingColor hover)
+            {
+                this.bg = bg;
+                this.border = border;
+                this.hover = hover;
+                UseSystemColors = false;
+            }
+            public override DrawingColor ToolStripDropDownBackground { get { return bg; } }
+            public override DrawingColor MenuBorder { get { return border; } }
+            public override DrawingColor MenuItemBorder { get { return hover; } }
+            public override DrawingColor MenuItemSelected { get { return hover; } }
+            public override DrawingColor MenuItemSelectedGradientBegin { get { return hover; } }
+            public override DrawingColor MenuItemSelectedGradientEnd { get { return hover; } }
+            public override DrawingColor ImageMarginGradientBegin { get { return bg; } }
+            public override DrawingColor ImageMarginGradientMiddle { get { return bg; } }
+            public override DrawingColor ImageMarginGradientEnd { get { return bg; } }
+            public override DrawingColor SeparatorDark { get { return border; } }
+            public override DrawingColor SeparatorLight { get { return bg; } }
+        }
+        private sealed class AdaptiveMenuRenderer : Forms.ToolStripProfessionalRenderer
+        {
+            private readonly DrawingColor fg;
+            internal AdaptiveMenuRenderer(DrawingColor bg, DrawingColor fg, DrawingColor border, DrawingColor hover)
+                : base(new AdaptiveMenuColorTable(bg, border, hover))
+            {
+                this.fg = fg;
+            }
+            protected override void OnRenderItemText(Forms.ToolStripItemTextRenderEventArgs e)
+            {
+                e.TextColor = fg;
+                base.OnRenderItemText(e);
+            }
+        }
+        private static CardPalette BuildBaseTooltipPalette(bool isLight)
+        {
+            return new CardPalette
+            {
+                Bg = isLight ? "#FFF0F0F0" : "#FF2C2C2C",
+                Panel = isLight ? "#FFF7F7F7" : "#FF343434",
+                Border = isLight ? "#FFCBCBCB" : "#FF535353",
+                Text = isLight ? "#FF151515" : "#FFF7F7F7",
+                Muted = isLight ? "#FF555555" : "#FFBDBDBD"
+            };
+        }
+        private static void ApplyTooltipPalette(ResourceDictionary resources, CardPalette palette)
+        {
+            SetBrush(resources, "QuotaTooltipSurface", palette.Bg);
+            SetBrush(resources, "QuotaTooltipText", palette.Text);
+            SetBrush(resources, "QuotaTooltipSecondary", palette.Muted);
+            SetBrush(resources, "QuotaTooltipBorder", palette.Border);
         }
         public static void ApplyWindow(Window window)
         {

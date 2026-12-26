@@ -15,7 +15,7 @@
     <Reference Include="WindowsBase" /><Reference Include="PresentationCore" /><Reference Include="PresentationFramework" />
     <Reference Include="UIAutomationClient" /><Reference Include="UIAutomationTypes" />
   </ItemGroup>
-  <ItemGroup><Compile Include="src\App.cs" /><Compile Include="src\Core.cs" /><Compile Include="src\Native.cs" /><Compile Include="src\RingControl.cs" /><Compile Include="src\Settings.cs" /><Compile Include="src\ShellWatcher.cs" /><Compile Include="src\QuotaPollScheduler.cs" /><Compile Include="src\UiTheme.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="src\AdaptivePalette.cs" /><Compile Include="src\App.cs" /><Compile Include="src\Core.cs" /><Compile Include="src\GeminiProvider.cs" /><Compile Include="src\GeminiWebProvider.cs" /><Compile Include="src\Native.cs" /><Compile Include="src\RingControl.cs" /><Compile Include="src\Settings.cs" /><Compile Include="src\ShellWatcher.cs" /><Compile Include="src\QuotaPollScheduler.cs" /><Compile Include="src\UiTheme.cs" /></ItemGroup>
   <ItemGroup><None Include="App.config" /><Compile Include="src\TaskbarHost.cs" /><Compile Include="src\RingLayout.cs" /><Compile Include="src\QuotaHoverPresenter.cs" /><Compile Include="src\StartupRegistration.cs" /><Compile Include="src\HoverAppearance.cs" /><Compile Include="src\HoverDesignControls.cs" /><EmbeddedResource Include="assets\CodexQuota.ico"><LogicalName>CodexQuota.AppIcon</LogicalName></EmbeddedResource></ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
 </Project>

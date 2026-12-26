@@ -118,14 +118,16 @@ namespace CodexQuota
         private static IntPtr cachedTaskbar;
         private static DateTime queriedAt = DateTime.MinValue;
         private static bool invalidated = true;
+        private static long queryCount;
+        internal static long QueryCount { get { return System.Threading.Interlocked.Read(ref queryCount); } }
         public static event Action LayoutChanged;
         public static void InvalidateLayout() { lock (layoutGate) invalidated = true; }
         private static StartLayout ReadLayout(IntPtr taskbar)
         {
             lock (layoutGate)
             {
-                if (taskbar != cachedTaskbar) { cachedLayout = null; cachedTaskbar = taskbar; invalidated = true; }
-                if ((pendingLayout == null || pendingLayout.IsCompleted) && (invalidated || DateTime.UtcNow - queriedAt > TimeSpan.FromSeconds(2)))
+                if (taskbar != cachedTaskbar) { cachedLayout = null; cachedTaskbar = taskbar; invalidated = true; queriedAt = DateTime.MinValue; }
+                if ((pendingLayout == null || pendingLayout.IsCompleted) && (DateTime.UtcNow - queriedAt > TimeSpan.FromSeconds(8) || (invalidated && DateTime.UtcNow - queriedAt >= TimeSpan.FromMilliseconds(500))))
                 {
                     invalidated = false;
                     queriedAt = DateTime.UtcNow;
@@ -174,16 +176,24 @@ namespace CodexQuota
         }
         private static StartLayout QueryLayout(IntPtr taskbar)
         {
+            System.Threading.Interlocked.Increment(ref queryCount);
             StartLayout layout_ = new StartLayout();
             int startScore_ = 0;
             try
             {
                 AutomationElement root_ = AutomationElement.FromHandle(taskbar);
                 // Win11 Start is not consistently exposed as ControlType.Button across shell versions.
-                AutomationElementCollection controls_ = root_.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+                CacheRequest request_ = new CacheRequest { AutomationElementMode = AutomationElementMode.None, TreeScope = TreeScope.Element };
+                request_.Add(AutomationElement.AutomationIdProperty);
+                request_.Add(AutomationElement.NameProperty);
+                request_.Add(AutomationElement.BoundingRectangleProperty);
+                request_.Add(AutomationElement.IsOffscreenProperty);
+                request_.Add(AutomationElement.ControlTypeProperty);
+                AutomationElementCollection controls_;
+                using (request_.Activate()) controls_ = root_.FindAll(TreeScope.Descendants, Condition.TrueCondition);
                 foreach (AutomationElement control_ in controls_)
                 {
-                    AutomationElement.AutomationElementInformation information_ = control_.Current;
+                    AutomationElement.AutomationElementInformation information_ = control_.Cached;
                     string id_ = information_.AutomationId;
                     string name_ = information_.Name;
                     System.Windows.Rect rect_ = information_.BoundingRectangle;
@@ -228,31 +238,51 @@ namespace CodexQuota
             StartLayout layout_ = ReadLayout(taskbar_);
             System.Windows.Rect start_ = ReadNativeStart(taskbar_);
             if (start_.IsEmpty && layout_ != null) start_ = layout_.Start;
-            if (start_.IsEmpty)
+            System.Windows.Rect tray_ = ReadNativeTray(taskbar_);
+            if (mode != "TrayLeft" && start_.IsEmpty)
                 return new AnchorResult { IsReliable = false, Description = "正在读取开始按钮位置，保留位置" };
-            return ComputeGeometry(bounds_, bar_, start_, layout_ == null ? null : layout_.Occupied, widthDip, heightDip, ringSizeDip, scale_, mode, offsetX, offsetY, ringGapDip, ringCount);
+            if (mode == "TrayLeft" && tray_.IsEmpty)
+                return new AnchorResult { IsReliable = false, Description = "正在读取通知区域位置，保留位置" };
+            return ComputeGeometry(bounds_, bar_, start_, tray_, layout_ == null ? null : layout_.Occupied, widthDip, heightDip, ringSizeDip, scale_, mode, offsetX, offsetY, ringGapDip, ringCount);
+        }
+        private static System.Windows.Rect ReadNativeTray(IntPtr taskbar)
+        {
+            IntPtr tray_ = FindWindowEx(taskbar, IntPtr.Zero, "TrayNotifyWnd", null);
+            NativeRect rect_;
+            NativeRect bar_;
+            if (tray_ != IntPtr.Zero && NativeMethods.GetWindowRect(tray_, out rect_) && NativeMethods.GetWindowRect(taskbar, out bar_)
+                && rect_.Width > 0 && rect_.Height > 0 && rect_.Left >= bar_.Left && rect_.Right <= bar_.Right
+                && rect_.Top >= bar_.Top && rect_.Bottom <= bar_.Bottom)
+                return new System.Windows.Rect(rect_.Left, rect_.Top, rect_.Width, rect_.Height);
+            return System.Windows.Rect.Empty;
         }
         public static AnchorResult ComputeGeometry(System.Drawing.Rectangle bounds, NativeRect bar, System.Windows.Rect start, IList<System.Windows.Rect> occupied, double widthDip, double heightDip, double ringSizeDip, double scale, string mode, double offsetX, double offsetY, double ringGapDip = 6, int ringCount = 0)
         {
+            return ComputeGeometry(bounds, bar, start, System.Windows.Rect.Empty, occupied, widthDip, heightDip, ringSizeDip, scale, mode, offsetX, offsetY, ringGapDip, ringCount);
+        }
+        public static AnchorResult ComputeGeometry(System.Drawing.Rectangle bounds, NativeRect bar, System.Windows.Rect start, System.Windows.Rect tray, IList<System.Windows.Rect> occupied, double widthDip, double heightDip, double ringSizeDip, double scale, string mode, double offsetX, double offsetY, double ringGapDip = 6, int ringCount = 0)
+        {
             double width_ = widthDip * scale;
             double height_ = heightDip * scale;
-            int ringCount_ = ringCount <= 0 ? (widthDip > 50 ? 2 : 1) : Math.Max(1, Math.Min(2, ringCount));
+            int ringCount_ = ringCount <= 0 ? (widthDip > 50 ? 2 : 1) : Math.Max(1, Math.Min(6, ringCount));
             double visibleWidth_ = Math.Min(width_, (ringCount_ * ringSizeDip + (ringCount_ - 1) * Math.Max(0, ringGapDip)) * scale);
             double visibleHeight_ = Math.Min(height_, ringSizeDip * scale);
-            double baseX_ = start.Left - width_ - 7 * scale;
-            // Align the visible rings with Start itself. The outer taskbar rectangle can include
-            // bottom padding, an auto-hide strip or a differently sized XAML content area.
-            double baseY_ = start.Top + (start.Height - height_) / 2;
+            bool isTrayLeft_ = mode == "TrayLeft" && !tray.IsEmpty;
+            double baseX_ = isTrayLeft_ ? tray.Left - width_ - 6 * scale : start.Left - width_ - 7 * scale;
+            // Align the visible rings with Start (or taskbar center for TrayLeft).
+            double baseY_ = isTrayLeft_ ? tray.Top + (tray.Height - height_) / 2 : start.Top + (start.Height - height_) / 2;
             // Automatic collision handling selects one baseline before either manual offset is
             // applied. Otherwise crossing a button while dragging X switches to a different
             // baseline, making numeric offsets appear to jump or move in the wrong direction.
             System.Windows.Rect visible_ = new System.Windows.Rect(baseX_ + (width_ - visibleWidth_) / 2, baseY_ + (height_ - visibleHeight_) / 2, visibleWidth_, visibleHeight_);
-            bool fallback_ = mode == "Above" || bar.Width < bar.Height || visible_.Left < bounds.Left || visible_.Right > bounds.Right || visible_.IntersectsWith(start);
+            bool fallback_ = mode == "Above" || bar.Width < bar.Height || visible_.Left < bounds.Left || visible_.Right > bounds.Right
+                || (!isTrayLeft_ && !start.IsEmpty && visible_.IntersectsWith(start))
+                || (isTrayLeft_ && visible_.IntersectsWith(tray));
             if (!fallback_ && occupied != null)
                 foreach (System.Windows.Rect occupied_ in occupied) if (visible_.IntersectsWith(occupied_)) { fallback_ = true; break; }
             if (fallback_)
             {
-                baseX_ = start.Left;
+                baseX_ = isTrayLeft_ ? tray.Left - width_ : start.Left;
                 if (bar.Width < bar.Height)
                 {
                     bool leftBar_ = bar.Left + bar.Width / 2.0 < bounds.Left + bounds.Width / 2.0;
@@ -273,7 +303,8 @@ namespace CodexQuota
             double transparentTop_ = (height_ - visibleHeight_) / 2;
             double requestedTop_ = baseY_ + offsetY * scale;
             double y_ = Math.Max(bounds.Top - transparentTop_, Math.Min(bounds.Bottom - transparentTop_ - visibleHeight_, requestedTop_));
-            return new AnchorResult { Left = x_, Top = y_, RequestedLeft = requestedLeft_, IsXClamped = Math.Abs(x_ - requestedLeft_) > 0.5, RequestedTop = requestedTop_, IsYClamped = Math.Abs(y_ - requestedTop_) > 0.5, Width = width_, Height = height_, Scale = scale, IsReliable = true, IsFallback = fallback_, Description = fallback_ ? "任务栏外侧（空间不足或手动选择）" : "开始按钮左侧" };
+            string description_ = fallback_ ? "任务栏外侧（空间不足或手动选择）" : isTrayLeft_ ? "通知区域左侧" : "开始按钮左侧";
+            return new AnchorResult { Left = x_, Top = y_, RequestedLeft = requestedLeft_, IsXClamped = Math.Abs(x_ - requestedLeft_) > 0.5, RequestedTop = requestedTop_, IsYClamped = Math.Abs(y_ - requestedTop_) > 0.5, Width = width_, Height = height_, Scale = scale, IsReliable = true, IsFallback = fallback_, Description = description_ };
         }
     }
 }

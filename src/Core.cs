@@ -19,8 +19,20 @@ namespace CodexQuota
         public DateTimeOffset? ResetsAt { get; set; }
     }
 
+    public interface IQuotaProvider : IDisposable
+    {
+        string ProviderId { get; }
+        string DisplayName { get; }
+        Task<QuotaSnapshot> ReadQuotaAsync();
+    }
+
     public sealed class QuotaSnapshot
     {
+        public QuotaSnapshot()
+        {
+            ProviderId = "codex";
+        }
+        public string ProviderId { get; set; }
         public QuotaWindow FiveHour { get; set; }
         public QuotaWindow Weekly { get; set; }
         public string AccountLabel { get; set; }
@@ -141,8 +153,10 @@ namespace CodexQuota
         }
     }
 
-    public sealed class CodexRpcClient : IDisposable
+    public sealed class CodexRpcClient : IQuotaProvider
     {
+        public string ProviderId { get { return "codex"; } }
+        public string DisplayName { get { return "Codex"; } }
         private static readonly object inputEncodingLock = new object();
         private readonly ConcurrentDictionary<int, TaskCompletionSource<string>> pending = new ConcurrentDictionary<int, TaskCompletionSource<string>>();
         private readonly object writeLock = new object();

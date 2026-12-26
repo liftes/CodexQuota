@@ -37,13 +37,15 @@ function RunVerification {
 }
 if ($RunTests) {
     RunVerification 'CoreTests' @('src\Core.cs','tests\CoreTests.cs')
+    RunVerification 'GeminiProviderTests' @('src\Core.cs','src\GeminiProvider.cs','tests\GeminiProviderTests.cs')
+    RunVerification 'GeminiWebProviderTests' @('src\Core.cs','src\GeminiWebProvider.cs','tests\GeminiWebProviderTests.cs')
     RunVerification 'AppearanceTests' @('src\Core.cs','src\Settings.cs','src\HoverAppearance.cs','src\RingControl.cs','src\RingLayout.cs','tests\AppearanceTests.cs')
     RunVerification 'ResetRingTests' @('src\Core.cs','src\RingControl.cs','tests\ResetRingTests.cs')
     RunVerification 'PositionTests' @('src\Native.cs','src\ShellWatcher.cs','tests\PositionTests.cs')
     RunVerification 'TaskbarHostTests' @('src\TaskbarHost.cs','tests\TaskbarHostTests.cs')
     RunVerification 'ApplicationTests' @('tests\ApplicationTests.cs')
-    RunVerification 'ThemeTests' @('src\UiTheme.cs','tests\ThemeTests.cs')
-    RunVerification 'HoverTests' @('src\Core.cs','src\RingControl.cs','src\UiTheme.cs','src\HoverAppearance.cs','src\QuotaHoverPresenter.cs','tests\HoverTests.cs')
+    RunVerification 'ThemeTests' @('src\Native.cs','src\AdaptivePalette.cs','src\UiTheme.cs','tests\ThemeTests.cs')
+    RunVerification 'HoverTests' @('src\Core.cs','src\RingControl.cs','src\Native.cs','src\AdaptivePalette.cs','src\UiTheme.cs','src\HoverAppearance.cs','src\QuotaHoverPresenter.cs','tests\HoverTests.cs')
     RunVerification 'StartupTests' @('src\StartupRegistration.cs','tests\StartupTests.cs')
     RunVerification 'SchedulerTests' @('src\Core.cs','src\QuotaPollScheduler.cs','tests\SchedulerTests.cs')
 }

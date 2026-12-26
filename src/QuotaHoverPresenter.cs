@@ -14,6 +14,7 @@ namespace CodexQuota
     public sealed class QuotaHoverPresenter : IDisposable
     {
         private readonly DispatcherTimer showTimer;
+        private string pendingKey;
         private string pendingLabel;
         private QuotaWindow pendingQuota;
         private bool pendingStale;
@@ -49,6 +50,7 @@ namespace CodexQuota
 
         public void SetAnchor(Rect ringBoundsPhysical, Rect taskbarBoundsPhysical, Rect screenBoundsPhysical, double scale = 1)
         {
+            if (hasAnchor && ringBounds == ringBoundsPhysical && taskbarBounds == taskbarBoundsPhysical && screenBounds == screenBoundsPhysical && screenScale == ValidScale(scale)) return;
             ringBounds = ringBoundsPhysical;
             taskbarBounds = taskbarBoundsPhysical;
             screenBounds = screenBoundsPhysical;
@@ -59,9 +61,16 @@ namespace CodexQuota
 
         public void ShowAfterDelay(string label, QuotaWindow quota, bool stale, double physicalX, double physicalY, double scale = 1)
         {
+            ShowAfterDelay(label, label, quota, stale, physicalX, physicalY, scale);
+        }
+
+        public void ShowAfterDelay(string key, string label, QuotaWindow quota, bool stale, double physicalX, double physicalY, double scale = 1)
+        {
             if (disposed) return;
-            bool sameCandidate_ = pendingLabel == label;
+            string effectiveKey_ = key ?? label;
+            bool sameCandidate_ = pendingKey == effectiveKey_;
             if (!sameCandidate_) Close();
+            pendingKey = effectiveKey_;
             pendingLabel = label;
             pendingQuota = quota;
             pendingStale = stale;
@@ -74,7 +83,14 @@ namespace CodexQuota
 
         public void Update(string label, QuotaWindow quota, bool stale)
         {
-            if (disposed || pendingLabel != label) return;
+            Update(label, label, quota, stale);
+        }
+
+        public void Update(string key, string label, QuotaWindow quota, bool stale)
+        {
+            string effectiveKey_ = key ?? label;
+            if (disposed || pendingKey != effectiveKey_) return;
+            pendingLabel = label;
             pendingQuota = quota;
             pendingStale = stale;
             if (Popup.IsOpen) RefreshContent();
@@ -232,8 +248,10 @@ namespace CodexQuota
         {
             showTimer.Stop();
             Popup.IsOpen = false;
+            pendingKey = null;
             pendingLabel = null;
             pendingQuota = null;
+            Popup.Content = null;
         }
 
         public void Dispose()

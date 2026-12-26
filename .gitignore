@@ -1,15 +1,60 @@
+# Build & output directories (root and subdirectories)
 /Release/
+/Debug/
 /artifacts/
-/obj/
-/bin/
 /dist/
-/.vs/
 /_Backups/
+bin/
+obj/
+out/
+
+# NuGet / WebView2 packages & extracted SDKs
+packages/
+/GeminiWebHelper/packages/
+*.nupkg
+*.snupkg
+*.zip
+
+# Compiled binaries & native/debug artifacts
+*.dll
+*.exe
+*.pdb
+*.winmd
+*.lib
+*.exp
+*.ilk
+*.so
+*.dylib
 /tests/*.exe
 /tests/*.pdb
+
+# WebView2 runtime profile & local cache data
+*.WebView2/
+
+# Local IDE / editor / user-specific files
+.vs/
+.vscode/
 *.user
 *.suo
+*.userosscache
+*.sln.docstates
+
+# Temporary files, logs & backups
 *.log
+*.tmp
+*.temp
+*.bak
+*.orig
+*.cache
+*.swp
+
+# Local OS metadata
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+
+# Local probes, settings & generated previews
 /probe*.json
 /settings*.json
 /preview*.png

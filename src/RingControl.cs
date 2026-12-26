@@ -81,6 +81,15 @@ namespace CodexQuota
             SnapsToDevicePixels = true;
         }
 
+        internal static string ClockKey(string label, QuotaWindow quota, string centerDisplay, bool showResetRing, double size, DateTimeOffset nowUtc)
+        {
+            string text_ = QuotaDisplayFormatter.FormatCenter(label, quota, centerDisplay, nowUtc);
+            if (!showResetRing) return text_;
+            double? fraction_ = QuotaDisplayFormatter.TimeRemainingFraction(quota, nowUtc);
+            if (!fraction_.HasValue) return text_ + ":?";
+            return text_ + ":" + Math.Round(fraction_.Value * Math.PI * Math.Max(1, size) * 4).ToString(CultureInfo.InvariantCulture);
+        }
+
         protected override void OnRender(DrawingContext drawingContext)
         {
             base.OnRender(drawingContext);

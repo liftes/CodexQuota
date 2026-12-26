@@ -12,6 +12,14 @@ using Forms = System.Windows.Forms;
 
 internal static class ApplicationTests
 {
+    private sealed class TestProvider : IQuotaProvider
+    {
+        public string ProviderId { get { return "gemini"; } }
+        public string DisplayName { get { return "Test"; } }
+        public bool Disposed;
+        public System.Threading.Tasks.Task<QuotaSnapshot> ReadQuotaAsync() { throw new NotSupportedException(); }
+        public void Dispose() { Disposed = true; }
+    }
     private static int count;
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rect);
     [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
@@ -214,6 +222,46 @@ internal static class ApplicationTests
             Check(Get(application_, "hoverPresenter") != null, "Application creates its custom hover presenter.");
             Invoke(application_, "PaintRings");
             Check(RenderCount(host_) == beforeRender_ + 2, "Appearance/quota repaint immediately updates the attached host.");
+
+            bool resetRing_ = settings_.ShowResetRing;
+            settings_.ShowResetRing = false;
+            Invoke(application_, "PaintRings");
+            object bitmap_ = Get(application_, "frameBitmap");
+            object surface_ = Get(application_, "frameSurface");
+            int stableCount_ = RenderCount(host_);
+            for (int tick_ = 0; tick_ < 120; tick_++) Invoke(application_, "TickLocalUi");
+            Check(RenderCount(host_) == stableCount_, "Stable local ticks must not render native frames.");
+            for (int frame_ = 0; frame_ < 100; frame_++) Invoke(application_, "PaintTaskbarFrame");
+            Check(object.ReferenceEquals(bitmap_, Get(application_, "frameBitmap")) && object.ReferenceEquals(surface_, Get(application_, "frameSurface")),
+                "Repeated forced native repaints reuse the same surface and bitmap.");
+            System.Windows.Media.Imaging.RenderTargetBitmap rendered_ = (System.Windows.Media.Imaging.RenderTargetBitmap)bitmap_;
+            byte[] initialPixels_ = new byte[rendered_.PixelWidth * rendered_.PixelHeight * 4];
+            byte[] changedPixels_ = new byte[initialPixels_.Length];
+            rendered_.CopyPixels(initialPixels_, rendered_.PixelWidth * 4, 0);
+            double used_ = snapshot_.FiveHour.UsedPercent;
+            snapshot_.FiveHour.UsedPercent = 94;
+            Invoke(application_, "PaintRings");
+            rendered_.CopyPixels(changedPixels_, rendered_.PixelWidth * 4, 0);
+            Check(!System.Linq.Enumerable.SequenceEqual(initialPixels_, changedPixels_), "Reused bitmap presents changed quota pixels.");
+            snapshot_.FiveHour.UsedPercent = used_;
+            string diagnostics_ = Path.Combine(Path.GetTempPath(), "CodexQuota-test-" + Guid.NewGuid().ToString("N") + ".csv");
+            try
+            {
+                Set(application_, "diagnosticsPath", diagnostics_);
+                Invoke(application_, "SampleDiagnostics");
+                Invoke(application_, "SampleDiagnostics");
+                string[] lines_ = File.ReadAllLines(diagnostics_);
+                Check(lines_.Length == 3 && lines_[0].Contains("PrivateBytes") && lines_[0].Contains("UiaQueries"), "Diagnostics records a single header and two samples.");
+                Check(lines_[1].Split(',').Length == lines_[0].Split(',').Length, "Diagnostics CSV has a consistent schema.");
+            }
+            finally { Set(application_, "diagnosticsPath", null); if (File.Exists(diagnostics_)) File.Delete(diagnostics_); }
+            object geminiState_ = Get(application_, "geminiState");
+            TestProvider fake_ = new TestProvider();
+            geminiState_.GetType().GetField("Client").SetValue(geminiState_, fake_);
+            Invoke(application_, "ReleaseDisabledProviders");
+            Check(fake_.Disposed && geminiState_.GetType().GetField("Client").GetValue(geminiState_) == null, "Disabling an idle provider disposes its connection.");
+            settings_.ShowResetRing = resetRing_;
+            Invoke(application_, "PaintRings");
 
             // Drive the production geometry-to-HWND path under our own hidden parent.
             // The 36-DIP host's transparent padding may extend beyond this 24px taskbar;

@@ -78,12 +78,14 @@ namespace CodexQuota
         [DllImport("user32.dll")] private static extern bool TrackMouseEvent(ref MouseTracking tracking);
 
         private readonly HostWindow window;
-        private readonly TooltipSlot[] tooltips = { new TooltipSlot(), new TooltipSlot() };
-        private readonly Rect[] hoverBounds = new Rect[2];
-        private bool firstHoverVisible, isTrackingMouse, useNativeTooltips = true;
+        private TooltipSlot[] tooltips = { new TooltipSlot(), new TooltipSlot() };
+        private Rect[] hoverBounds = new Rect[2];
+        private bool[] hoverVisible = { false, true };
+        private bool isTrackingMouse, useNativeTooltips = true;
         private int currentHoverIndex = -1;
         private IntPtr tooltipWindow;
         private bool disposed, suppressDestroyed;
+        private byte[] pixelBuffer;
         public event Action LeftClick;
         public event Action RightClick;
         public event Action Destroyed;
@@ -169,7 +171,9 @@ namespace CodexQuota
                 BitmapSource frame_ = bitmap;
                 if (frame_.Format != PixelFormats.Pbgra32) frame_ = new FormatConvertedBitmap(frame_, PixelFormats.Pbgra32, null, 0);
                 int stride_ = checked(frame_.PixelWidth * 4);
-                byte[] pixels_ = new byte[checked(stride_ * frame_.PixelHeight)];
+                int length_ = checked(stride_ * frame_.PixelHeight);
+                if (pixelBuffer == null || pixelBuffer.Length != length_) pixelBuffer = new byte[length_];
+                byte[] pixels_ = pixelBuffer;
                 frame_.CopyPixels(pixels_, stride_, 0);
                 dc_ = CreateCompatibleDC(IntPtr.Zero);
                 if (dc_ == IntPtr.Zero) return Fail("Create taskbar frame DC", out error);
@@ -199,20 +203,55 @@ namespace CodexQuota
 
         public void SetTooltips(string firstText, string secondText, int firstLeft, int secondLeft, int top, int ringSize, bool showFirst)
         {
+            SetTooltipSlots(new[] { firstText, secondText }, new[] { firstLeft, secondLeft }, top, ringSize, new[] { showFirst, true });
+        }
+        public void SetTooltipSlots(string[] texts, int[] lefts, int top, int ringSize, bool[] visibles)
+        {
             if (!IsAlive || ringSize < 1) return;
-            hoverBounds[0] = new Rect { Left = firstLeft, Top = top, Right = firstLeft + ringSize, Bottom = top + ringSize };
-            hoverBounds[1] = new Rect { Left = secondLeft, Top = top, Right = secondLeft + ringSize, Bottom = top + ringSize };
-            firstHoverVisible = showFirst;
+            int count_ = texts != null ? texts.Length : 0;
+            EnsureSlotCapacity(count_);
+            for (int i_ = 0; i_ < hoverBounds.Length; i_++)
+            {
+                if (i_ < count_ && lefts != null && i_ < lefts.Length)
+                {
+                    hoverBounds[i_] = new Rect { Left = lefts[i_], Top = top, Right = lefts[i_] + ringSize, Bottom = top + ringSize };
+                    hoverVisible[i_] = visibles != null && i_ < visibles.Length ? visibles[i_] : true;
+                }
+                else
+                {
+                    hoverBounds[i_] = new Rect();
+                    hoverVisible[i_] = false;
+                }
+            }
+            if (currentHoverIndex >= 0 && (currentHoverIndex >= hoverBounds.Length || !hoverVisible[currentHoverIndex])) UpdateHover(-1);
             if (!useNativeTooltips) return;
             if (!EnsureTooltip()) return;
-            UpdateTooltip(0, firstText, hoverBounds[0], showFirst);
-            UpdateTooltip(1, secondText, hoverBounds[1], true);
+            for (int i_ = 0; i_ < tooltips.Length; i_++)
+            {
+                bool visible_ = i_ < count_ && hoverVisible[i_];
+                string text_ = visible_ && texts != null && i_ < texts.Length ? texts[i_] : null;
+                UpdateTooltip(i_, text_, hoverBounds[i_], visible_);
+            }
+        }
+        private void EnsureSlotCapacity(int count)
+        {
+            int target_ = Math.Max(2, count);
+            if (tooltips.Length >= target_) return;
+            int oldLength_ = tooltips.Length;
+            Array.Resize(ref tooltips, target_);
+            Array.Resize(ref hoverBounds, target_);
+            Array.Resize(ref hoverVisible, target_);
+            for (int i_ = oldLength_; i_ < target_; i_++) tooltips[i_] = new TooltipSlot();
         }
         private void HandleMouseMove(IntPtr coordinates)
         {
             long raw_ = coordinates.ToInt64();
             int x_ = unchecked((short)(raw_ & 0xFFFF)), y_ = unchecked((short)((raw_ >> 16) & 0xFFFF));
-            int index_ = firstHoverVisible && Contains(hoverBounds[0], x_, y_) ? 0 : Contains(hoverBounds[1], x_, y_) ? 1 : -1;
+            int index_ = -1;
+            for (int i_ = 0; i_ < hoverBounds.Length; i_++)
+            {
+                if (hoverVisible[i_] && Contains(hoverBounds[i_], x_, y_)) { index_ = i_; break; }
+            }
             UpdateHover(index_);
             if (!isTrackingMouse)
             {
@@ -324,6 +363,7 @@ namespace CodexQuota
         {
             if (disposed) return;
             disposed = true;
+            pixelBuffer = null;
             CloseWindow();
         }
     }

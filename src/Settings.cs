@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -35,43 +36,153 @@ namespace CodexQuota
         public double HoverValueFontSize { get; set; }
         public double HoverDetailFontSize { get; set; }
         public double HoverContentWidth { get; set; }
+        public string DisplayProviders { get; set; }
+        public bool ShowCodex { get; set; }
+        public bool ShowAntigravity { get; set; }
+        public bool ShowGemini { get; set; }
+        public string CodexFiveHourMode { get; set; }
+        public string AntigravityFiveHourMode { get; set; }
+        public string GeminiFiveHourMode { get; set; }
+        public string GeminiCliPath { get; set; }
+        public string GeminiWebHelperPath { get; set; }
+        public string AntigravityFiveHourColor { get; set; }
+        public string AntigravityWeeklyColor { get; set; }
+        public string GeminiFiveHourColor { get; set; }
+        public string GeminiWeeklyColor { get; set; }
+        public double ProviderGroupGap { get; set; }
+        public bool FollowTaskbarColor { get; set; }
+
         public UserSettings()
         {
             FiveHourMode = "Auto"; PositionMode = "StartLeft";
             CodexPath = ""; RefreshSeconds = 60;
-            SettingsVersion = 7; RingSize = 20; RingGap = 6; FiveHourColor = "#FFB9BDC5"; WeeklyColor = "#FFB9BDC5";
+            SettingsVersion = 9; RingSize = 20; RingGap = 6; FiveHourColor = "#FFB9BDC5"; WeeklyColor = "#FFB9BDC5";
             TrackColor = "#FF9398A1"; TrackOpacity = 0.25; CenterDisplay = "Label";
             ThemeMode = "System"; ShowResetRing = true; ResetRingPlacement = "Outer";
             ResetColor = "#FF78A6CD"; AdaptivePolling = true; HideFullscreen = true; DisplayMode = "Taskbar";
             HoverTitleFontSize = 12; HoverValueFontSize = 22; HoverDetailFontSize = 13; HoverContentWidth = 300;
+            DisplayProviders = "Codex";
+            ShowCodex = true; ShowAntigravity = false; ShowGemini = false;
+            CodexFiveHourMode = "Auto"; AntigravityFiveHourMode = "Auto"; GeminiFiveHourMode = "Auto";
+            GeminiCliPath = ""; GeminiWebHelperPath = "";
+            AntigravityFiveHourColor = "#FF6CB4EE"; AntigravityWeeklyColor = "#FF6CB4EE";
+            GeminiFiveHourColor = "#FFB9BDC5"; GeminiWeeklyColor = "#FFB9BDC5";
+            ProviderGroupGap = 8;
+            FollowTaskbarColor = true;
         }
-        public static string DataDirectory
+        public static string BaseDataDirectory
         {
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CodexQuota"); }
+        }
+        public static string DeviceKey
+        {
+            get
+            {
+                string raw_ = Environment.MachineName ?? "";
+                StringBuilder key_ = new StringBuilder();
+                for (int i_ = 0; i_ < raw_.Length && key_.Length < 32; i_++)
+                {
+                    char c_ = raw_[i_];
+                    if ((c_ >= 'a' && c_ <= 'z') || (c_ >= 'A' && c_ <= 'Z') || (c_ >= '0' && c_ <= '9') || c_ == '-' || c_ == '_')
+                        key_.Append(c_);
+                }
+                return key_.Length > 0 ? key_.ToString() : "default";
+            }
+        }
+        // Per-device isolated settings directory so OneDrive-synced binaries never collide across machines.
+        public static string DataDirectory
+        {
+            get { return Path.Combine(BaseDataDirectory, "devices", DeviceKey); }
+        }
+        public static string CacheDirectory
+        {
+            get { return Path.Combine(DataDirectory, "cache"); }
         }
         public static UserSettings Load()
         {
             try
             {
                 string path_ = Path.Combine(DataDirectory, "settings.json");
-                if (!File.Exists(path_)) return new UserSettings();
-                return Parse(File.ReadAllText(path_, Encoding.UTF8));
+                if (File.Exists(path_)) return Parse(File.ReadAllText(path_, Encoding.UTF8));
+                string legacyPath_ = Path.Combine(BaseDataDirectory, "settings.json");
+                if (File.Exists(legacyPath_)) return Parse(File.ReadAllText(legacyPath_, Encoding.UTF8));
+                return new UserSettings();
             }
             catch { return new UserSettings(); }
         }
         public static UserSettings Parse(string json)
         {
-            UserSettings settings_ = new JavaScriptSerializer().Deserialize<UserSettings>(json);
+            JavaScriptSerializer serializer_ = new JavaScriptSerializer();
+            IDictionary<string, object> raw_ = serializer_.DeserializeObject(json) as IDictionary<string, object>;
+            UserSettings settings_ = serializer_.Deserialize<UserSettings>(json);
             if (settings_ == null) return new UserSettings();
+
+            int rawVersion_ = 0;
+            if (raw_ != null && raw_.ContainsKey("SettingsVersion") && raw_["SettingsVersion"] != null)
+            {
+                try { rawVersion_ = Convert.ToInt32(raw_["SettingsVersion"], CultureInfo.InvariantCulture); }
+                catch { rawVersion_ = 0; }
+            }
+
+            if (rawVersion_ < 9)
+            {
+                bool hasShowCodex_ = raw_ != null && raw_.ContainsKey("ShowCodex");
+                bool hasShowAntigravity_ = raw_ != null && raw_.ContainsKey("ShowAntigravity");
+                bool hasShowGemini_ = raw_ != null && raw_.ContainsKey("ShowGemini");
+                if (!hasShowCodex_ && !hasShowAntigravity_ && !hasShowGemini_)
+                {
+                    if (settings_.DisplayProviders == "Gemini")
+                    {
+                        settings_.ShowCodex = false;
+                        settings_.ShowAntigravity = true;
+                        settings_.ShowGemini = false;
+                    }
+                    else if (settings_.DisplayProviders == "Both")
+                    {
+                        settings_.ShowCodex = true;
+                        settings_.ShowAntigravity = true;
+                        settings_.ShowGemini = false;
+                    }
+                    else
+                    {
+                        settings_.ShowCodex = true;
+                        settings_.ShowAntigravity = false;
+                        settings_.ShowGemini = false;
+                    }
+                }
+
+                string legacyFive_ = NormalizeFiveHourMode(settings_.FiveHourMode, "Auto");
+                if (raw_ == null || !raw_.ContainsKey("CodexFiveHourMode")) settings_.CodexFiveHourMode = legacyFive_;
+                if (raw_ == null || !raw_.ContainsKey("AntigravityFiveHourMode")) settings_.AntigravityFiveHourMode = legacyFive_;
+                if (raw_ == null || !raw_.ContainsKey("GeminiFiveHourMode")) settings_.GeminiFiveHourMode = legacyFive_;
+
+                if (raw_ != null && !raw_.ContainsKey("AntigravityFiveHourColor") && raw_.ContainsKey("GeminiFiveHourColor"))
+                    settings_.AntigravityFiveHourColor = settings_.GeminiFiveHourColor;
+                if (raw_ != null && !raw_.ContainsKey("AntigravityWeeklyColor") && raw_.ContainsKey("GeminiWeeklyColor"))
+                    settings_.AntigravityWeeklyColor = settings_.GeminiWeeklyColor;
+            }
+
             settings_.Normalize();
             return settings_;
         }
         public void Normalize()
         {
-            if (!new[] { "Auto", "Show", "Hide" }.Contains(FiveHourMode)) FiveHourMode = "Auto";
-            if (!new[] { "StartLeft", "Above", "Tray" }.Contains(PositionMode)) PositionMode = "StartLeft";
+            FiveHourMode = NormalizeFiveHourMode(FiveHourMode, "Auto");
+            CodexFiveHourMode = NormalizeFiveHourMode(CodexFiveHourMode, FiveHourMode);
+            AntigravityFiveHourMode = NormalizeFiveHourMode(AntigravityFiveHourMode, FiveHourMode);
+            GeminiFiveHourMode = NormalizeFiveHourMode(GeminiFiveHourMode, FiveHourMode);
+            if (!new[] { "StartLeft", "TrayLeft", "Above", "Tray" }.Contains(PositionMode)) PositionMode = "StartLeft";
             RefreshSeconds = Math.Max(30, Math.Min(300, RefreshSeconds));
-            SettingsVersion = 7;
+            SettingsVersion = 9;
+            if (!new[] { "Codex", "Gemini", "Both" }.Contains(DisplayProviders)) DisplayProviders = "Codex";
+            if (!ShowCodex && !ShowAntigravity && !ShowGemini) ShowCodex = true;
+            if (ShowCodex && !ShowAntigravity && !ShowGemini) DisplayProviders = "Codex";
+            else if (!ShowCodex && (ShowAntigravity || ShowGemini)) DisplayProviders = "Gemini";
+            else DisplayProviders = "Both";
+            if (GeminiCliPath == null) GeminiCliPath = "";
+            if (GeminiWebHelperPath == null) GeminiWebHelperPath = "";
+            if (double.IsNaN(ProviderGroupGap) || double.IsInfinity(ProviderGroupGap)) ProviderGroupGap = 8;
+            ProviderGroupGap = Math.Max(0, Math.Min(40, ProviderGroupGap));
             if (!new[] { "Taskbar", "Floating" }.Contains(DisplayMode)) DisplayMode = "Taskbar";
             if (!new[] { "Label", "Percent", "None", "ResetPercent" }.Contains(CenterDisplay)) CenterDisplay = "Label";
             if (!new[] { "System", "Light", "Dark" }.Contains(ThemeMode)) ThemeMode = "System";
@@ -82,16 +193,25 @@ namespace CodexQuota
             if (double.IsNaN(RingSize) || double.IsInfinity(RingSize)) RingSize = 20;
             RingSize = Math.Max(16, Math.Min(28, RingSize));
             if (double.IsNaN(RingGap) || double.IsInfinity(RingGap)) RingGap = 6;
-            RingGap = Math.Max(0,Math.Min(40,RingGap));
+            RingGap = Math.Max(0, Math.Min(40, RingGap));
             if (double.IsNaN(TrackOpacity) || double.IsInfinity(TrackOpacity)) TrackOpacity = 0.25;
             TrackOpacity = Math.Max(0, Math.Min(1, TrackOpacity));
             FiveHourColor = NormalizeColor(FiveHourColor, "#FFB9BDC5");
             WeeklyColor = NormalizeColor(WeeklyColor, "#FFB9BDC5");
+            AntigravityFiveHourColor = NormalizeColor(AntigravityFiveHourColor, "#FF6CB4EE");
+            AntigravityWeeklyColor = NormalizeColor(AntigravityWeeklyColor, "#FF6CB4EE");
+            GeminiFiveHourColor = NormalizeColor(GeminiFiveHourColor, "#FFB9BDC5");
+            GeminiWeeklyColor = NormalizeColor(GeminiWeeklyColor, "#FFB9BDC5");
             TrackColor = NormalizeColor(TrackColor, "#FF9398A1");
             ResetColor = NormalizeColor(ResetColor, "#FF78A6CD");
             HoverAppearance hover_ = GetHoverAppearance();
             HoverTitleFontSize = hover_.TitleFontSize; HoverValueFontSize = hover_.ValueFontSize;
             HoverDetailFontSize = hover_.DetailFontSize; HoverContentWidth = hover_.ContentWidth;
+        }
+        public static string NormalizeFiveHourMode(string value, string fallback)
+        {
+            if (value == "Auto" || value == "Show" || value == "Hide") return value;
+            return (fallback == "Auto" || fallback == "Show" || fallback == "Hide") ? fallback : "Auto";
         }
         public HoverAppearance GetHoverAppearance()
         {
@@ -112,11 +232,11 @@ namespace CodexQuota
         {
             Normalize();
             Directory.CreateDirectory(DataDirectory);
-            string path_ = Path.Combine(DataDirectory, "settings.json");
-            string temporaryPath_ = path_ + ".tmp";
-            File.WriteAllText(temporaryPath_, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false));
-            if (File.Exists(path_)) File.Replace(temporaryPath_, path_, null);
-            else File.Move(temporaryPath_, path_);
+            string target_ = Path.Combine(DataDirectory, "settings.json");
+            string temp_ = target_ + ".tmp";
+            File.WriteAllText(temp_, new JavaScriptSerializer().Serialize(this), new UTF8Encoding(false));
+            if (File.Exists(target_)) File.Replace(temp_, target_, null);
+            else File.Move(temp_, target_);
         }
     }
 
