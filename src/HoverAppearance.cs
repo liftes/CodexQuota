@@ -4,6 +4,9 @@ namespace CodexQuota
 {
     public sealed class HoverAppearance
     {
+        public bool ShowTokenUsage {get;set;}
+        public bool ShowCardRing {get;set;}
+        public int TokenExpansionLevel { get; set; }
         public double TitleFontSize { get; set; }
         public double ValueFontSize { get; set; }
         public double DetailFontSize { get; set; }
@@ -11,24 +14,25 @@ namespace CodexQuota
 
         public HoverAppearance()
         {
-            TitleFontSize = 12;
-            ValueFontSize = 22;
+            ShowTokenUsage=true; ShowCardRing=true; TitleFontSize = 16;
+            ValueFontSize = 34;
             DetailFontSize = 13;
-            ContentWidth = 300;
+            ContentWidth = 460;
         }
 
         public HoverAppearance Normalize()
         {
-            TitleFontSize = NormalizeNumber(TitleFontSize, 12, 10, 20);
-            ValueFontSize = NormalizeNumber(ValueFontSize, 22, 16, 40);
+            TitleFontSize = NormalizeNumber(TitleFontSize, 16, 10, 20);
+            ValueFontSize = NormalizeNumber(ValueFontSize, 34, 16, 40);
             DetailFontSize = NormalizeNumber(DetailFontSize, 13, 10, 24);
-            ContentWidth = NormalizeNumber(ContentWidth, 300, 240, 480);
+            ContentWidth = NormalizeNumber(ContentWidth, 460, 240, 600);
+            TokenExpansionLevel = Math.Max(0, Math.Min(2, TokenExpansionLevel));
             return this;
         }
 
         public HoverAppearance Clone()
         {
-            return new HoverAppearance { TitleFontSize = TitleFontSize, ValueFontSize = ValueFontSize, DetailFontSize = DetailFontSize, ContentWidth = ContentWidth };
+            return new HoverAppearance { ShowTokenUsage=ShowTokenUsage, ShowCardRing=ShowCardRing, TokenExpansionLevel=TokenExpansionLevel, TitleFontSize = TitleFontSize, ValueFontSize = ValueFontSize, DetailFontSize = DetailFontSize, ContentWidth = ContentWidth };
         }
 
         private static double NormalizeNumber(double value, double fallback, double minimum, double maximum)

@@ -68,3 +68,11 @@ Start-Process .\Release\CodexQuota.exe -WindowStyle Hidden
 Copyright (C) 2026 CodexQuota contributors.
 
 本项目依据 **GNU General Public License v3.0，仅第 3 版**（`GPL-3.0-only`）授权，完整条款见 [LICENSE](LICENSE)。任务栏附着思路参考 [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor)，本项目独立实现。Codex、Gemini 与 Antigravity 名称及相关商标归各自权利人所有。
+
+### 悬浮卡片与本机 Token 历史（v0.9.1）
+
+悬停圆环即可查看统一样式的额度卡片、准确的本地重置日期时间和倒计时。卡片底部可打开设置或立即刷新对应数据源，刷新仍遵守现有频率限制。Codex 卡片可展开最近 3、7、30 天用量及 90 天热力图；Gemini / Antigravity 仅展示已有额度数据。
+
+Token 统计来自本机 `CODEX_HOME`（默认 `~/.codex`）中的会话日志，而非账户级服务器账单。仅读取 Token 计数和时间戳，按本地日期汇总，增量缓存到每台设备的设置数据目录 `Usage/DailyUsage.json`，不保存会话正文。没有日志记录的日期不会被当成已知的零用量；其他设备、已删除日志及不完整历史可能造成差异。历史日志每日核对一次，每台设备自动保留最近90个自然日，并清除过期缓存。打开 Codex 卡片时，仅低频增量核对当天有更新的会话（常规60秒、节能300秒）；点击立即刷新还可触发至少15秒间隔的手动核对。未找到可信记录时显示 --，确认无今日用量时显示 0。
+
+点击 Token 行循环切换三个层级：今日、今日及近3/7/30天、全部（含90天热力图）。展开层级随本机设置保存，切换圆环或重启仍保留。用量单位支持 k、M 和 B。日期保持单行，默认内容宽度460 DIP。

@@ -97,7 +97,7 @@ internal static class ApplicationTests
         TextBox value_ = Find<TextBox>(design_, delegate(TextBox candidate_) { return candidate_.Name == "HoverValueInput"; });
         TextBox detail_ = Find<TextBox>(design_, delegate(TextBox candidate_) { return candidate_.Name == "HoverDetailInput"; });
         TextBox width_ = Find<TextBox>(design_, delegate(TextBox candidate_) { return candidate_.Name == "HoverWidthInput"; });
-        Check(title_.Text == "12" && value_.Text == "22" && detail_.Text == "13" && width_.Text == "300", "Actual hover design inputs display the compact defaults.");
+        Check(title_.Text == "16" && value_.Text == "34" && detail_.Text == "13" && width_.Text == "460", "Actual hover design inputs display the compact defaults.");
         design_.IsExpanded = true;
         details.UpdateLayout();
         ContentControl preview_ = Find<ContentControl>(design_, delegate(ContentControl candidate_) { return candidate_.Name == "HoverDesignPreview"; });
@@ -108,7 +108,7 @@ internal static class ApplicationTests
         DependencyObject previewContent_ = (DependencyObject)preview_.Content;
         Check(NamedText(previewContent_,"QuotaHoverHeading").FontSize == 16 && NamedText(previewContent_,"QuotaHoverRemaining").FontSize == 32,
             "Actual shared preview renders the selected heading and value font sizes.");
-        Check(Find<TextBlock>(previewContent_,delegate(TextBlock candidate_) { return candidate_.Text == "重置时间"; }).FontSize == 17 && ((FrameworkElement)previewContent_).Width == 420,
+        Check(Find<TextBlock>(previewContent_,delegate(TextBlock candidate_) { return candidate_.Text == "距重置"; }).FontSize == 17 && ((FrameworkElement)previewContent_).Width == 420,
             "Actual preview applies the selected detail font and content width.");
         QuotaHoverPresenter presenter_ = (QuotaHoverPresenter)Get(application,"hoverPresenter");
         HoverAppearance applied_ = (HoverAppearance)Get(presenter_,"appearance");
@@ -123,23 +123,23 @@ internal static class ApplicationTests
             Check(settings.HoverTitleFontSize == 16, "Invalid or incomplete heading input preserves the last valid design: " + invalid_);
         }
         title_.Text = "16";
-        value_.Text = "41"; detail_.Text = "25"; width_.Text = "481";
+        value_.Text = "41"; detail_.Text = "25"; width_.Text = "601";
         Check(settings.HoverValueFontSize == 32 && settings.HoverDetailFontSize == 17 && settings.HoverContentWidth == 420,
             "Out-of-range value, detail and width edits preserve their last valid design.");
-        value_.Text = "32"; detail_.Text = "17"; width_.Text = "480";
+        value_.Text = "32"; detail_.Text = "17"; width_.Text = "600";
         details.UpdateLayout();
         ScrollViewer previewScroll_ = Find<ScrollViewer>(design_,delegate(ScrollViewer candidate_) { return candidate_.HorizontalScrollBarVisibility == ScrollBarVisibility.Auto; });
-        Check(settings.HoverContentWidth == 480 && previewScroll_.ScrollableWidth > 0,
+        Check(settings.HoverContentWidth == 600 && previewScroll_.ScrollableWidth > 0,
             "Maximum-width hover preview can scroll horizontally instead of clipping content.");
         Button compact_ = Find<Button>(design_,delegate(Button candidate_) { return candidate_.Content is string && ((string)candidate_.Content).StartsWith("紧凑",StringComparison.Ordinal); });
         Button loose_ = Find<Button>(design_,delegate(Button candidate_) { return candidate_.Content is string && ((string)candidate_.Content).StartsWith("宽松",StringComparison.Ordinal); });
         Click(loose_);
-        Check(settings.HoverTitleFontSize == 14 && settings.HoverValueFontSize == 28 && settings.HoverDetailFontSize == 18 && settings.HoverContentWidth == 360,
+        Check(settings.HoverTitleFontSize == 17 && settings.HoverValueFontSize == 36 && settings.HoverDetailFontSize == 15 && settings.HoverContentWidth == 500,
             "Loose preset applies its documented font sizes and width through the actual UI.");
-        Check(title_.Text == "14" && value_.Text == "28" && detail_.Text == "18" && width_.Text == "360",
+        Check(title_.Text == "17" && value_.Text == "36" && detail_.Text == "15" && width_.Text == "500",
             "Loose preset updates all editable input values.");
         Click(compact_);
-        Check(settings.HoverTitleFontSize == 12 && settings.HoverValueFontSize == 22 && settings.HoverDetailFontSize == 13 && settings.HoverContentWidth == 300,
+        Check(settings.HoverTitleFontSize == 16 && settings.HoverValueFontSize == 34 && settings.HoverDetailFontSize == 13 && settings.HoverContentWidth == 460,
             "Compact preset restores the documented defaults through the actual UI.");
         ComboBox theme_ = Find<ComboBox>(details,delegate(ComboBox candidate_) { return candidate_.Items.Count == 3 && object.Equals(candidate_.Items[1],"浅色") && object.Equals(candidate_.Items[2],"深色"); });
         Color darkSurface_ = ((SolidColorBrush)preview_.Background).Color;

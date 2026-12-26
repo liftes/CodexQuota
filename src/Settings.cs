@@ -32,6 +32,9 @@ namespace CodexQuota
         public bool AdaptivePolling { get; set; }
         public bool HideFullscreen { get; set; }
         public string DisplayMode { get; set; }
+        public bool ShowTokenUsage {get;set;}
+        public bool ShowCardRing {get;set;}
+        public int TokenExpansionLevel { get; set; }
         public double HoverTitleFontSize { get; set; }
         public double HoverValueFontSize { get; set; }
         public double HoverDetailFontSize { get; set; }
@@ -61,11 +64,11 @@ namespace CodexQuota
         {
             FiveHourMode = "Auto"; PositionMode = "StartLeft";
             CodexPath = ""; RefreshSeconds = 60;
-            SettingsVersion = 9; RingSize = 20; RingGap = 6; FiveHourColor = "#FFB9BDC5"; WeeklyColor = "#FFB9BDC5";
+            SettingsVersion = 11; RingSize = 20; RingGap = 6; FiveHourColor = "#FFB9BDC5"; WeeklyColor = "#FFB9BDC5";
             TrackColor = "#FF9398A1"; TrackOpacity = 0.25; CenterDisplay = "Label";
             ThemeMode = "System"; ShowResetRing = true; ResetRingPlacement = "Outer";
             ResetColor = "#FF78A6CD"; AdaptivePolling = true; HideFullscreen = true; DisplayMode = "Taskbar";
-            HoverTitleFontSize = 12; HoverValueFontSize = 22; HoverDetailFontSize = 13; HoverContentWidth = 300;
+            ShowTokenUsage=true; ShowCardRing=true; HoverTitleFontSize = 16; HoverValueFontSize = 34; HoverDetailFontSize = 13; HoverContentWidth = 460;
             DisplayProviders = "Codex";
             ShowCodex = true; ShowAntigravity = false; ShowGemini = false;
             CodexFiveHourMode = "Auto"; AntigravityFiveHourMode = "Auto"; GeminiFiveHourMode = "Auto";
@@ -132,6 +135,9 @@ namespace CodexQuota
                 catch { rawVersion_ = 0; }
             }
 
+            if(rawVersion_<10 && settings_.HoverTitleFontSize==12 && settings_.HoverValueFontSize==22 && settings_.HoverDetailFontSize==13 && settings_.HoverContentWidth==300){settings_.HoverTitleFontSize=16;settings_.HoverValueFontSize=34;settings_.HoverContentWidth=460;}
+            if (rawVersion_ == 10 && raw_ != null && raw_.ContainsKey("HoverContentWidth"))
+                settings_.HoverContentWidth = Math.Round(settings_.HoverContentWidth * 1.2 / 10) * 10;
             if (rawVersion_ < 9)
             {
                 bool hasShowCodex_ = raw_ != null && raw_.ContainsKey("ShowCodex");
@@ -181,7 +187,7 @@ namespace CodexQuota
             GeminiFiveHourMode = NormalizeFiveHourMode(GeminiFiveHourMode, FiveHourMode);
             if (!new[] { "StartLeft", "TrayLeft", "Above", "Tray" }.Contains(PositionMode)) PositionMode = "StartLeft";
             RefreshSeconds = Math.Max(30, Math.Min(300, RefreshSeconds));
-            SettingsVersion = 9;
+            SettingsVersion = 11;
             if (PowerMode != "Auto" && PowerMode != "Performance" && PowerMode != "Balanced" && PowerMode != "Saver") PowerMode = "Auto";
             GeminiPerformanceMinutes = Math.Max(5, Math.Min(60, GeminiPerformanceMinutes));
             GeminiBalancedMinutes = Math.Max(5, Math.Min(60, GeminiBalancedMinutes));
@@ -218,7 +224,7 @@ namespace CodexQuota
             ResetColor = NormalizeColor(ResetColor, "#FF78A6CD");
             HoverAppearance hover_ = GetHoverAppearance();
             HoverTitleFontSize = hover_.TitleFontSize; HoverValueFontSize = hover_.ValueFontSize;
-            HoverDetailFontSize = hover_.DetailFontSize; HoverContentWidth = hover_.ContentWidth;
+            HoverDetailFontSize = hover_.DetailFontSize; HoverContentWidth = hover_.ContentWidth; TokenExpansionLevel = hover_.TokenExpansionLevel;
         }
         public static string NormalizeFiveHourMode(string value, string fallback)
         {
@@ -227,7 +233,7 @@ namespace CodexQuota
         }
         public HoverAppearance GetHoverAppearance()
         {
-            HoverAppearance appearance_ = new HoverAppearance { TitleFontSize = HoverTitleFontSize, ValueFontSize = HoverValueFontSize, DetailFontSize = HoverDetailFontSize, ContentWidth = HoverContentWidth };
+            HoverAppearance appearance_ = new HoverAppearance { ShowTokenUsage=ShowTokenUsage, ShowCardRing=ShowCardRing, TokenExpansionLevel=TokenExpansionLevel, TitleFontSize = HoverTitleFontSize, ValueFontSize = HoverValueFontSize, DetailFontSize = HoverDetailFontSize, ContentWidth = HoverContentWidth };
             appearance_.Normalize(); return appearance_;
         }
         public static string NormalizeColor(string value, string fallback)

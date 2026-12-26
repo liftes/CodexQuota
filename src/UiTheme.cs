@@ -284,7 +284,7 @@ namespace CodexQuota
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <ControlTemplate x:Key='QuotaHoverCardTemplate' TargetType='{x:Type ContentControl}'>
-  <Border x:Name='TooltipSurface' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8' Padding='{TemplateBinding Padding}'>
+  <Border x:Name='TooltipSurface' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='12' Padding='{TemplateBinding Padding}'>
    <ContentPresenter RecognizesAccessKey='False'/>
   </Border>
  </ControlTemplate>

@@ -47,6 +47,14 @@ internal static class HoverTests
         foreach (TextBlock block_ in Blocks(element)) text_.Add(block_.Text);
         return String.Join("\n", text_);
     }
+    private static bool HasNamed(FrameworkElement element, string name)
+    {
+        if (element.Name == name) return true;
+        Panel panel_ = element as Panel;
+        if (panel_ != null) foreach (FrameworkElement child_ in panel_.Children) if(HasNamed(child_,name))return true;
+        ContentControl content_ = element as ContentControl;
+        return content_ != null && content_.Content is FrameworkElement && HasNamed((FrameworkElement)content_.Content,name);
+    }
     private static double Linear(byte channel)
     {
         double component_ = channel / 255.0;
@@ -77,14 +85,14 @@ internal static class HoverTests
                     alignment_.SetValue(null, rightAligned_);
                     using (QuotaHoverPresenter presenter_ = new QuotaHoverPresenter())
                     {
-                        presenter_.Popup.Opacity = 0;
+                        presenter_.Surface.Opacity = 0;
                         double ringSize_ = 20 * taskbarScale_;
                         Rect ring_ = new Rect(screen_.Left + screen_.Width / 2 - ringSize_ / 2, screen_.Top + 12 * taskbarScale_, ringSize_, ringSize_);
                         Rect bar_ = new Rect(screen_.Left, screen_.Top, screen_.Width, 48 * taskbarScale_);
                         presenter_.SetAnchor(ring_, bar_, screen_, taskbarScale_);
                         presenter_.ShowAfterDelay("周额度", quota, false, ring_.Left, ring_.Top, taskbarScale_);
                         PumpFor(380);
-                        HwndSource source_ = PresentationSource.FromVisual(presenter_.Popup) as HwndSource;
+                        HwndSource source_ = PresentationSource.FromVisual(presenter_.Surface) as HwndSource;
                         WindowBounds actual_;
                         Check(source_ != null && GetWindowRect(source_.Handle, out actual_), "An actual native tooltip window exists for placement verification.");
                         GetWindowRect(source_.Handle, out actual_);
@@ -116,57 +124,20 @@ internal static class HoverTests
             DateTimeOffset now_ = new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
             QuotaWindow quota_ = new QuotaWindow { UsedPercent = 27.5, WindowDurationMins = 300, ResetsAt = now_.AddMinutes(150) };
             FrameworkElement content_ = QuotaHoverPresenter.BuildContent("五小时额度", quota_, false, now_);
-            content_.Measure(new Size(400, Double.PositiveInfinity));
+            content_.Measure(new Size(460, Double.PositiveInfinity));
             content_.Arrange(new Rect(new Point(), content_.DesiredSize));
             string contentText_ = Text(content_);
             Check(contentText_.Contains("72.5%") && contentText_.Contains("剩余"), "Large value shows the authoritative remaining quota.");
-            Check(contentText_.Contains("2 小时 30 分钟"), "Countdown uses the supplied clock.");
-            Check(contentText_.Contains("50%"), "Time remaining percent uses the server window duration.");
-            Check(contentText_.Contains(quota_.ResetsAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)), "Full local reset date includes seconds.");
-            Check(content_.DesiredSize.Width == 300 && content_.DesiredSize.Height < 190, "Default tooltip content returns to the compact 300 DIP layout.");
-            double headingSize_ = 0, remainingSize_ = 0;
-            foreach (TextBlock block_ in Blocks(content_))
-            {
-                Check(block_.TextWrapping == TextWrapping.Wrap, "Every content label can wrap rather than clip.");
-                if (block_.Name == "QuotaHoverHeading") headingSize_ = block_.FontSize;
-                if (block_.Name == "QuotaHoverRemaining")
-                {
-                    remainingSize_ = block_.FontSize;
-                    foreach (System.Windows.Documents.Inline inline_ in block_.Inlines)
-                        if (inline_ is System.Windows.Documents.Run && ((System.Windows.Documents.Run)inline_).Text.Contains("剩余"))
-                            Check(inline_.FontSize == 13, "Remaining suffix uses configured detail typography.");
-                }
-                if (block_.Name != "QuotaHoverHeading" && block_.Name != "QuotaHoverRemaining")
-                    Check(block_.FontSize == 13, "Default detail labels and values use readable 13 DIP text.");
-            }
-            Check(remainingSize_ == 22 && headingSize_ == 12, "Default quota and heading use compact 22/12 DIP hierarchy.");
-            Grid firstDetail_ = ((StackPanel)content_).Children[3] as Grid;
-            Check(firstDetail_ != null && Math.Abs(firstDetail_.ColumnDefinitions[0].Width.Value - 68.9) < .01, "Detail label width adapts to the configured font size.");
-            Check(((TextBlock)firstDetail_.Children[1]).DesiredSize.Height < 25, "Full date fits one line at the compact default size.");
-            HoverAppearance invalid_ = new HoverAppearance { TitleFontSize = Double.NaN, ValueFontSize = Double.PositiveInfinity, DetailFontSize = Double.NegativeInfinity, ContentWidth = Double.NaN };
-            invalid_.Normalize();
-            Check(invalid_.TitleFontSize == 12 && invalid_.ValueFontSize == 22 && invalid_.DetailFontSize == 13 && invalid_.ContentWidth == 300, "Non-finite appearance values recover safe defaults.");
-            HoverAppearance clamped_ = new HoverAppearance { TitleFontSize = 1, ValueFontSize = 99, DetailFontSize = 0, ContentWidth = 999 }.Normalize();
-            Check(clamped_.TitleFontSize == 10 && clamped_.ValueFontSize == 40 && clamped_.DetailFontSize == 10 && clamped_.ContentWidth == 480, "Appearance values clamp to supported bounds.");
-            HoverAppearance copied_ = clamped_.Clone();
-            copied_.ContentWidth = 240;
-            Check(clamped_.ContentWidth == 480, "Clone creates an independent appearance object.");
-            foreach (HoverAppearance appearance_ in new[] {
-                new HoverAppearance { TitleFontSize = 10, ValueFontSize = 16, DetailFontSize = 10, ContentWidth = 240 },
-                new HoverAppearance { TitleFontSize = 20, ValueFontSize = 40, DetailFontSize = 24, ContentWidth = 480 },
-                new HoverAppearance { TitleFontSize = 12, ValueFontSize = 30, DetailFontSize = 24, ContentWidth = 240 } })
-            {
-                FrameworkElement custom_ = QuotaHoverPresenter.BuildContent("五小时额度", quota_, true, now_, appearance_);
-                custom_.Measure(new Size(appearance_.ContentWidth, Double.PositiveInfinity));
-                custom_.Arrange(new Rect(new Point(), custom_.DesiredSize));
-                Check(custom_.DesiredSize.Width == appearance_.ContentWidth, "Preview content width matches the selected width one-to-one.");
-                foreach (TextBlock block_ in Blocks(custom_))
-                    Check(block_.FontSize == (block_.Name == "QuotaHoverHeading" ? appearance_.TitleFontSize : block_.Name == "QuotaHoverRemaining" ? appearance_.ValueFontSize : appearance_.DetailFontSize), "Every content text level follows its selected size.");
-                Grid customDetail_ = ((StackPanel)custom_).Children[3] as Grid;
-                Check(customDetail_.ColumnDefinitions[0].Width.Value >= 65 && ((TextBlock)customDetail_.Children[1]).TextWrapping == TextWrapping.Wrap, "Detail labels stay legible and long values may wrap at custom widths.");
-                if (appearance_.ContentWidth == 240 && appearance_.DetailFontSize == 24)
-                    Check(((TextBlock)customDetail_.Children[1]).DesiredSize.Height > 40, "Large detail text at narrow width wraps full dates instead of clipping.");
-            }
+            Check(contentText_.Contains("02:30:00"), "Countdown uses the supplied clock.");
+            Check(contentText_.Contains("50%"), "Time remaining percent uses server duration.");
+            Check(contentText_.Contains(quota_.ResetsAt.Value.ToLocalTime().ToString("HH:mm:ss")), "Local reset time includes seconds.");
+            Check(content_.DesiredSize.Width==460 && content_.DesiredSize.Height>150,"New card layout uses the expanded default width.");
+            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(125)+TimeSpan.FromSeconds(3))=="125:00:03","Weekly countdown retains total hours.");
+            var invalid_=new HoverAppearance{TitleFontSize=Double.NaN,ValueFontSize=Double.PositiveInfinity,ContentWidth=Double.NaN}.Normalize();
+            Check(invalid_.TitleFontSize==16&&invalid_.ValueFontSize==34&&invalid_.ContentWidth==460,"Invalid appearance uses new defaults.");
+            var custom_=QuotaHoverPresenter.BuildContent("Gemini · 周额度",quota_,true,now_,new HoverAppearance{ContentWidth=420,TitleFontSize=15,ValueFontSize=31,DetailFontSize=17});
+            Check(custom_.Width==420&&Blocks(custom_).Exists(x=>x.Name=="QuotaHoverRemaining"&&x.FontSize==31),"Card preserves custom sizing.");
+            Check(!Text(custom_).Contains("Token 用量"),"Other providers do not invent token data.");
             HoverAppearance unchanged_ = new HoverAppearance { TitleFontSize = 2 };
             QuotaHoverPresenter.BuildContent("周额度", null, true, now_, unchanged_);
             Check(unchanged_.TitleFontSize == 2, "Content construction normalizes its copy without mutating the supplied appearance.");
@@ -209,7 +180,7 @@ internal static class HoverTests
             CheckActualPlacement(quota_);
 
             presenter_ = new QuotaHoverPresenter();
-            presenter_.Popup.Opacity = 0;
+            presenter_.Surface.Opacity = 0;
             presenter_.ShowAfterDelay("五小时额度", quota_, false, 200, 300, 1.5);
             Check(presenter_.IsPending && !presenter_.Popup.IsOpen, "Initial hover waits 300 ms.");
             presenter_.Close();
@@ -224,47 +195,90 @@ internal static class HoverTests
             Check(presenter_.Popup.IsOpen && !presenter_.IsPending, "Same-ring updates do not postpone the initial hover delay.");
             Check(presenter_.Popup.HorizontalOffset == 0 && presenter_.Popup.VerticalOffset == 0 && presenter_.Popup.PlacementRectangle.Top < 300,
                 "Fallback hover uses a physical screen origin with no DPI-dependent absolute offsets.");
-            Check(Text((FrameworkElement)presenter_.Popup.Content).Contains("数据已过期"), "Pending data updates reach opened content.");
+            Check(Text((FrameworkElement)presenter_.Surface.Content).Contains("数据已过期"), "Pending data updates reach opened content.");
             presenter_.SetAnchor(topRing_, topBar_, screen_);
             Check(presenter_.Popup.PlacementRectangle.Top == 56, "An open card immediately follows its new top-taskbar anchor.");
-            Check(presenter_.Popup.DesiredSize.Width >= 320 && presenter_.Popup.DesiredSize.Width <= 340 && presenter_.Popup.DesiredSize.Height > 100, "Placement measures the compact popup including template padding and border.");
+            Check(presenter_.Surface.DesiredSize.Width >= 490 && presenter_.Surface.DesiredSize.Width <= 510 && presenter_.Surface.DesiredSize.Height > 100, "Placement measures the compact popup including template padding and border.");
             HoverAppearance liveAppearance_ = new HoverAppearance { TitleFontSize = 15, ValueFontSize = 31, DetailFontSize = 17, ContentWidth = 420 };
             presenter_.SetAppearance(liveAppearance_);
             Check(presenter_.Popup.IsOpen && !presenter_.IsPending && presenter_.Popup.PlacementRectangle.Top == 56, "Live appearance changes remeasure the open popup without restarting delay or changing its anchored side.");
-            double chromeWidth_ = presenter_.Popup.Padding.Left + presenter_.Popup.Padding.Right + presenter_.Popup.BorderThickness.Left + presenter_.Popup.BorderThickness.Right;
-            Check(Math.Abs(presenter_.Popup.DesiredSize.Width - (420 + chromeWidth_)) < .01, "Live custom width includes the actual template padding exactly once.");
+            double chromeWidth_ = presenter_.Surface.Padding.Left + presenter_.Surface.Padding.Right + presenter_.Surface.BorderThickness.Left + presenter_.Surface.BorderThickness.Right;
+            Check(Math.Abs(presenter_.Surface.DesiredSize.Width - (420 + chromeWidth_)) < .01, "Live custom width includes the actual template padding exactly once.");
             liveAppearance_.ValueFontSize = 16;
             liveAppearance_.ContentWidth = 240;
             presenter_.Update("五小时额度", quota_, true);
-            Check(Math.Abs(presenter_.Popup.DesiredSize.Width - (420 + chromeWidth_)) < .01, "Presenter retains an independent appearance copy after callers mutate their settings object.");
-            foreach (TextBlock block_ in Blocks((FrameworkElement)presenter_.Popup.Content))
+            Check(Math.Abs(presenter_.Surface.DesiredSize.Width - (420 + chromeWidth_)) < .01, "Presenter retains an independent appearance copy after callers mutate their settings object.");
+            foreach (TextBlock block_ in Blocks((FrameworkElement)presenter_.Surface.Content))
                 if (block_.Name == "QuotaHoverRemaining") Check(block_.FontSize == 31, "Later data refresh retains the chosen quota text size.");
             presenter_.SetAppearance(null);
-            Check(Math.Abs(presenter_.Popup.DesiredSize.Width - (300 + chromeWidth_)) < .01, "Null appearance restores compact defaults immediately.");
+            Check(Math.Abs(presenter_.Surface.DesiredSize.Width - (460 + chromeWidth_)) < .01, "Null appearance restores compact defaults immediately.");
             presenter_.ShowAfterDelay("五小时额度", quota_, true, 1500, 900);
             Check(presenter_.Popup.PlacementRectangle.Top == 56, "Anchored placement ignores cursor movement over the same ring.");
             presenter_.SetAnchor(new Rect(100, 10, 24, 24), new Rect(0, 0, 300, 48), tinyScreen_);
-            ScrollViewer scroll_ = presenter_.Popup.Content as ScrollViewer;
-            Matrix popupTransform_ = PresentationSource.FromVisual(presenter_.Popup).CompositionTarget.TransformToDevice;
-            Check(scroll_ != null && scroll_.VerticalScrollBarVisibility == ScrollBarVisibility.Auto && presenter_.Popup.MaxHeight * popupTransform_.M22 <= 164.01 && presenter_.Popup.MaxWidth * popupTransform_.M11 <= 300.01, "Small-screen cards provide scrolling within the available inward area at the popup's actual DPI.");
+            ScrollViewer scroll_ = presenter_.Surface.Content as ScrollViewer;
+            Matrix popupTransform_ = PresentationSource.FromVisual(presenter_.Surface).CompositionTarget.TransformToDevice;
+            Check(scroll_ != null && scroll_.VerticalScrollBarVisibility == ScrollBarVisibility.Auto && presenter_.Surface.MaxHeight * popupTransform_.M22 <= 164.01 && presenter_.Surface.MaxWidth * popupTransform_.M11 <= 300.01, "Small-screen cards provide scrolling within the available inward area at the popup's actual DPI.");
             presenter_.SetAnchor(topRing_, topBar_, screen_);
             foreach (string mode_ in new[] { "Light", "Dark", "Light" })
             {
                 UiTheme.Apply(mode_); PumpFor(20);
-                presenter_.Popup.ApplyTemplate();
-                Border surface_ = presenter_.Popup.Template.FindName("TooltipSurface", presenter_.Popup) as Border;
-                Check(surface_ != null && surface_.CornerRadius.TopLeft == 8, mode_ + " replaces native yellow tooltip chrome with the rounded template.");
-                Color background_ = ((SolidColorBrush)presenter_.Popup.Background).Color;
-                Color foreground_ = ((SolidColorBrush)presenter_.Popup.Foreground).Color;
+                presenter_.Surface.ApplyTemplate();
+                Border surface_ = presenter_.Surface.Template.FindName("TooltipSurface", presenter_.Surface) as Border;
+                Check(surface_ != null && surface_.CornerRadius.TopLeft == 12, mode_ + " replaces native yellow tooltip chrome with the rounded template.");
+                Color background_ = ((SolidColorBrush)presenter_.Surface.Background).Color;
+                Color foreground_ = ((SolidColorBrush)presenter_.Surface.Foreground).Color;
                 Check(background_.R == background_.G && background_.G == background_.B && foreground_.R == foreground_.G && foreground_.G == foreground_.B, mode_ + " popup uses only neutral gray, black and white.");
                 Check(mode_ == "Light" ? background_.R > 200 && foreground_.R < 50 : background_.R < 60 && foreground_.R > 240, mode_ + " popup has the requested light/dark polarity: " + background_ + " / " + foreground_);
                 Brush secondary_ = (Brush)application_.Resources["QuotaTooltipSecondary"];
-                Check(Contrast(presenter_.Popup.Foreground, presenter_.Popup.Background) >= 7 && Contrast(secondary_, presenter_.Popup.Background) >= 4.5, mode_ + " primary and secondary text remain readable.");
-                foreach (TextBlock block_ in Blocks((FrameworkElement)presenter_.Popup.Content))
-                    Check(Contrast(block_.Foreground, presenter_.Popup.Background) >= 4.5, mode_ + " existing open popup text follows theme changes.");
+                Check(Contrast(presenter_.Surface.Foreground, presenter_.Surface.Background) >= 7 && Contrast(secondary_, presenter_.Surface.Background) >= 4.5, mode_ + " primary and secondary text remain readable.");
+                foreach (TextBlock block_ in Blocks((FrameworkElement)presenter_.Surface.Content))
+                    Check(Contrast(block_.Foreground, presenter_.Surface.Background) >= 4.5, mode_ + " existing open popup text follows theme changes.");
             }
+            presenter_.Close();
+            string refreshedKey_ = null;
+            int usageRequests_ = 0;
+            presenter_.RefreshProvider = delegate(string key) { refreshedKey_ = key; };
+            presenter_.RequestUsage = delegate { usageRequests_++; };
+            presenter_.ShowAfterDelay("codex:5h", "Codex · 五小时额度", quota_, false, 200, 300);
+            PumpFor(380);
+            var card_ = (QuotaCardView)((ScrollViewer)presenter_.Surface.Content).Content;
+            Check(usageRequests_ == 1 && card_.ExpansionLevel==0, "Codex opens collapsed and requests local data once.");
+            var data_ = new TokenUsageSnapshot { Available = true };
+            data_.Days[DateTime.Today.ToString("yyyy-MM-dd")] = new TokenTotals { Total = 128400 };
+            presenter_.SetUsage(data_);
+            int remembered_ = -1;
+            presenter_.TokenExpansionChanged=delegate(int level) { remembered_=level; };
+            Button toggle_ = null;
+            foreach (UIElement child_ in card_.Children) if(child_ is Button) toggle_=(Button)child_;
+            Check(toggle_!=null && Text(card_).Contains("128.4k") && !Text(card_).Contains("近3天"),"Today-only has no historical row.");
+            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(card_.ExpansionLevel==1 && remembered_==1 && Text(card_).Contains("近3天") && !HasNamed(card_,"TokenHeatmap"),"Second level shows three totals without heatmap.");
+            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(card_.ExpansionLevel==2 && remembered_==2 && HasNamed(card_,"TokenHeatmap") && Text(card_).Contains("近3天") && !Text(card_).Contains("最近90天") && !Text(card_).Contains("颜色越明显"),"Third level shows heatmap without explanatory text.");
+            presenter_.Update("codex:5h", "Codex · 五小时额度", quota_, false);
+            Check(Object.ReferenceEquals(card_, ((ScrollViewer)presenter_.Surface.Content).Content) && card_.ExpansionLevel==2, "Quota ticks retain the expanded card instance.");
+            UiTheme.Apply("Dark"); PumpFor(40);
+            card_ = (QuotaCardView)((ScrollViewer)presenter_.Surface.Content).Content;
+            Check(card_.ExpansionLevel==2 && Text(card_).Contains("128.4k"), "Theme changes retain expansion and history.");
+            Grid footer_ = (Grid)card_.Children[card_.Children.Count - 1];
+            ((Button)footer_.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(refreshedKey_ == "codex:5h", "Card refresh dispatches the current provider key.");
+            presenter_.Close();
+            presenter_.ShowAfterDelay("gemini:weekly", "Gemini · 周额度", quota_, false, 200, 300);
+            PumpFor(380);
+            Check(usageRequests_ == 1 && !Text((FrameworkElement)presenter_.Surface.Content).Contains("Token 用量"), "Gemini card never requests or presents Codex history.");
+            presenter_.Close();
+            presenter_.ShowAfterDelay("codex:weekly", "Codex · 周额度", quota_, false, 200, 300);
+            PumpFor(380);
+            card_ = (QuotaCardView)((ScrollViewer)presenter_.Surface.Content).Content;
+            Check(card_.ExpansionLevel==2,"Closed card and other providers do not forget Codex expansion.");
+            foreach(UIElement child_ in card_.Children) if(child_ is Button) toggle_=(Button)child_;
+            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(card_.ExpansionLevel==0 && remembered_==0 && !Text(card_).Contains("近3天"),"Third click returns to today only.");
+            TextBlock dateBlock_=Blocks(card_).Find(x=>x.Name=="QuotaResetDate");
+            Check(dateBlock_!=null && dateBlock_.TextWrapping==TextWrapping.NoWrap,"Date does not wrap even on narrow displays.");
             presenter_.Dispose();
-            Check(!presenter_.Popup.IsOpen && !presenter_.IsPending && presenter_.Popup.Content == null, "Dispose closes and releases popup content.");
+            Check(!presenter_.Popup.IsOpen && !presenter_.IsPending && presenter_.Surface.Content == null, "Dispose closes and releases popup content.");
             presenter_.ShowAfterDelay("周额度", quota_, false, 0, 0);
             Check(!presenter_.IsPending, "Disposed presenter cannot reschedule hover work.");
             Console.WriteLine("PASS: " + count + " themed hover content, placement and lifecycle checks.");

@@ -14,6 +14,23 @@ namespace CodexQuota
     public sealed class QuotaHoverPresenter : IDisposable
     {
         private readonly DispatcherTimer showTimer;
+        private readonly DispatcherTimer leaveTimer;
+        private QuotaCardView card;
+        private ScrollViewer scroll;
+        private Color accent = Color.FromRgb(131,184,255), reset = Color.FromRgb(180,190,200);
+        private TokenUsageSnapshot usage;
+        public Action OpenSettings;
+        public Action<string> RefreshProvider;
+        public Action RequestUsage;
+        public Action<int> TokenExpansionChanged;
+        public Action Closed;
+        public string CurrentKey { get { return pendingKey; } }
+        public ContentControl Surface { get; private set; }
+        public void SetColors(Color color, Color resetColor) { accent=color;reset=resetColor; }
+        public void SetUsage(TokenUsageSnapshot snapshot) {usage=snapshot;if(card!=null)card.UpdateUsage(snapshot);}
+        public void SetRefreshStatus(string key,string text,bool busy){if(card!=null&&pendingKey==key)card.SetRefreshStatus(text,busy);}
+        public void LeaveRing(){if(!Popup.IsOpen){Close();return;}leaveTimer.Start();}
+        private void OnLeaveTimer(object sender,EventArgs e){if(!Popup.IsOpen){leaveTimer.Stop();return;} if(Surface.IsMouseOver){leaveTimer.Stop();return;}Close();}
         private string pendingKey;
         private string pendingLabel;
         private QuotaWindow pendingQuota;
@@ -24,18 +41,24 @@ namespace CodexQuota
         private bool disposed;
         private bool layoutRefreshPending;
         private HoverAppearance appearance = new HoverAppearance();
-        public ToolTip Popup { get; private set; }
+        public Popup Popup { get; private set; }
         public bool IsPending { get { return pendingLabel != null && showTimer.IsEnabled; } }
 
         public QuotaHoverPresenter()
         {
             // AbsolutePoint also considers MenuDropAlignment and may align the
             // popup's RIGHT edge to our left edge on tablet/right-aligned systems.
-            Popup = new ToolTip { Placement = PlacementMode.Absolute, StaysOpen = true, MaxWidth = 330, Focusable = false };
+            Popup = new Popup { Placement = PlacementMode.Absolute, StaysOpen = true, AllowsTransparency = true, Focusable = false };
+            Surface = new ContentControl { Focusable=false, Padding=new Thickness(20,18,20,18), BorderThickness=new Thickness(1) };
+            Surface.SetResourceReference(FrameworkElement.StyleProperty,"QuotaHoverCardStyle");
+            Popup.Child=Surface;
+            leaveTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(450) };leaveTimer.Tick+=OnLeaveTimer;
+            Surface.MouseEnter+=delegate{leaveTimer.Stop();};Surface.MouseLeave+=delegate{LeaveRing();};
+            Surface.PreviewKeyDown+=delegate(object sender,System.Windows.Input.KeyEventArgs e){if(e.Key==System.Windows.Input.Key.Escape)Close();};
             Popup.Opened += OnPopupOpened;
-            Popup.SizeChanged += OnPopupSizeChanged;
-            Popup.SetResourceReference(Control.BackgroundProperty, "QuotaTooltipSurface");
-            Popup.SetResourceReference(Control.ForegroundProperty, "QuotaTooltipText");
+            Surface.SizeChanged += OnPopupSizeChanged;
+            Surface.SetResourceReference(Control.BackgroundProperty, "QuotaTooltipSurface");
+            Surface.SetResourceReference(Control.ForegroundProperty, "QuotaTooltipText");
             UiTheme.ThemeChanged += OnThemeChanged;
             showTimer = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(300) };
             showTimer.Tick += OnShowTimer;
@@ -45,6 +68,7 @@ namespace CodexQuota
         {
             if (disposed) return;
             appearance = (hoverAppearance ?? new HoverAppearance()).Clone().Normalize();
+            card=null;
             if (Popup.IsOpen) RefreshContent();
         }
 
@@ -70,6 +94,7 @@ namespace CodexQuota
             string effectiveKey_ = key ?? label;
             bool sameCandidate_ = pendingKey == effectiveKey_;
             if (!sameCandidate_) Close();
+            leaveTimer.Stop();
             pendingKey = effectiveKey_;
             pendingLabel = label;
             pendingQuota = quota;
@@ -93,7 +118,7 @@ namespace CodexQuota
             pendingLabel = label;
             pendingQuota = quota;
             pendingStale = stale;
-            if (Popup.IsOpen) RefreshContent();
+            if (Popup.IsOpen) UpdateCard();
         }
 
         private void OnShowTimer(object sender, EventArgs eventArgs)
@@ -102,37 +127,42 @@ namespace CodexQuota
             if (disposed || pendingLabel == null) return;
             RefreshContent();
             Popup.IsOpen = true;
+            if (pendingKey != null && pendingKey.StartsWith("codex",StringComparison.OrdinalIgnoreCase) && RequestUsage!=null) RequestUsage();
         }
 
         private void RefreshContent()
         {
             Vector popupScale_ = GetPopupScale();
-            FrameworkElement content_ = BuildContent(pendingLabel, pendingQuota, pendingStale, DateTimeOffset.UtcNow, appearance);
+            if(card==null){
+                card=new QuotaCardView(appearance,appearance.ShowTokenUsage&&pendingKey!=null&&pendingKey.StartsWith("codex",StringComparison.OrdinalIgnoreCase),
+                    delegate{Close();if(OpenSettings!=null)OpenSettings();},delegate{if(RefreshProvider!=null)RefreshProvider(pendingKey);},RefreshContent, delegate(int level) { appearance.TokenExpansionLevel=level; if(TokenExpansionChanged!=null)TokenExpansionChanged(level); });
+                scroll=new ScrollViewer{Content=card,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Surface.Content=scroll;
+            }
+            UpdateCard();
+            FrameworkElement content_=card;
             // Measure the real tooltip template, including its padding and border.
             // A ScrollViewer keeps enlarged text accessible on unusually small screens.
-            ScrollViewer scroll_ = new ScrollViewer { Content = content_, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            Popup.Content = scroll_;
-            Popup.ApplyTemplate();
-            double horizontalChrome_ = Popup.Padding.Left + Popup.Padding.Right + Popup.BorderThickness.Left + Popup.BorderThickness.Right;
+            Surface.ApplyTemplate();
+            double horizontalChrome_ = Surface.Padding.Left + Surface.Padding.Right + Surface.BorderThickness.Left + Surface.BorderThickness.Right;
             double desiredWidth_ = appearance.ContentWidth + horizontalChrome_;
-            Popup.MaxWidth = hasAnchor ? Math.Max(1, Math.Min(desiredWidth_, screenBounds.Width / popupScale_.X)) : desiredWidth_;
-            Popup.MaxHeight = hasAnchor ? Math.Max(1, screenBounds.Height / popupScale_.Y) : Double.PositiveInfinity;
-            content_.Width = Math.Max(1, Math.Min(appearance.ContentWidth, Popup.MaxWidth - horizontalChrome_));
+            Surface.MaxWidth = hasAnchor ? Math.Max(1, Math.Min(desiredWidth_, screenBounds.Width / popupScale_.X)) : desiredWidth_;
+            Surface.MaxHeight = hasAnchor ? Math.Max(1, screenBounds.Height / popupScale_.Y) : Double.PositiveInfinity;
+            content_.Width = Math.Max(1, Math.Min(appearance.ContentWidth, Surface.MaxWidth - horizontalChrome_));
             content_.MaxWidth = content_.Width;
-            Popup.Measure(new Size(Popup.MaxWidth, Popup.MaxHeight));
-            Size measured_ = Popup.DesiredSize;
+            Surface.Measure(new Size(Surface.MaxWidth, Surface.MaxHeight));
+            Size measured_ = Surface.DesiredSize;
             if (hasAnchor)
             {
                 Rect bounds_ = ComputePopupBounds(ringBounds, taskbarBounds, screenBounds,
                     new Size(measured_.Width * popupScale_.X, measured_.Height * popupScale_.Y), screenScale);
-                Popup.MaxWidth = bounds_.Width / popupScale_.X;
-                Popup.MaxHeight = bounds_.Height / popupScale_.Y;
+                Surface.MaxWidth = bounds_.Width / popupScale_.X;
+                Surface.MaxHeight = bounds_.Height / popupScale_.Y;
                 // A vertical scrollbar takes a small part of the available text width.
-                content_.Width = Math.Max(1, Math.Min(appearance.ContentWidth, Popup.MaxWidth - horizontalChrome_ - (measured_.Height > Popup.MaxHeight ? SystemParameters.VerticalScrollBarWidth : 0)));
+                content_.Width = Math.Max(1, Math.Min(appearance.ContentWidth, Surface.MaxWidth - horizontalChrome_ - (measured_.Height > Surface.MaxHeight ? SystemParameters.VerticalScrollBarWidth : 0)));
                 content_.MaxWidth = content_.Width;
-                Popup.Measure(new Size(Popup.MaxWidth, Popup.MaxHeight));
+                Surface.Measure(new Size(Surface.MaxWidth, Surface.MaxHeight));
                 bounds_ = ComputePopupBounds(ringBounds, taskbarBounds, screenBounds,
-                    new Size(Popup.DesiredSize.Width * popupScale_.X, Popup.DesiredSize.Height * popupScale_.Y), screenScale);
+                    new Size(Surface.DesiredSize.Width * popupScale_.X, Surface.DesiredSize.Height * popupScale_.Y), screenScale);
                 SetPhysicalOrigin(bounds_.Left, bounds_.Top);
             }
             else
@@ -146,7 +176,7 @@ namespace CodexQuota
             // The native taskbar and WPF popup need not have the same DPI.
             // Before opening there is no HWND; remeasure against its real scale
             // once WPF has connected it, and after a size/DPI transition.
-            PresentationSource source_ = PresentationSource.FromVisual(Popup);
+            PresentationSource source_ = PresentationSource.FromVisual(Surface);
             if (source_ != null && source_.CompositionTarget != null)
             {
                 Matrix transform_ = source_.CompositionTarget.TransformToDevice;
@@ -165,7 +195,7 @@ namespace CodexQuota
             Popup.PlacementRectangle = new Rect(x, y, 0, 0);
         }
 
-        private void OnPopupOpened(object sender, RoutedEventArgs eventArgs)
+        private void OnPopupOpened(object sender, EventArgs eventArgs)
         {
             if (!disposed && pendingLabel != null) RefreshContent();
         }
@@ -238,110 +268,40 @@ namespace CodexQuota
             // A native-host tooltip has no WPF placement target/logical ancestor.
             // Explicitly refresh its values because resource invalidation does not
             // reach a detached popup when Application.Resources entries change.
-            Popup.Background = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipSurface"];
-            Popup.Foreground = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipText"];
-            Popup.BorderBrush = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipBorder"];
-            if (Popup.IsOpen) RefreshContent();
+            Surface.Background = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipSurface"];
+            Surface.Foreground = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipText"];
+            Surface.BorderBrush = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipBorder"];
+            if (Popup.IsOpen) { card=null; RefreshContent(); }
         }
 
         public void Close()
         {
-            showTimer.Stop();
-            Popup.IsOpen = false;
+            showTimer.Stop(); leaveTimer.Stop();
+            bool wasOpen_=Popup.IsOpen; Popup.IsOpen = false; card=null;scroll=null;
             pendingKey = null;
             pendingLabel = null;
             pendingQuota = null;
-            Popup.Content = null;
+            Surface.Content = null;
+            if(wasOpen_&&Closed!=null)Closed();
         }
 
         public void Dispose()
         {
             if (disposed) return;
             Close();
-            showTimer.Tick -= OnShowTimer;
+            showTimer.Tick -= OnShowTimer; leaveTimer.Tick-=OnLeaveTimer;
             UiTheme.ThemeChanged -= OnThemeChanged;
             Popup.Opened -= OnPopupOpened;
-            Popup.SizeChanged -= OnPopupSizeChanged;
-            Popup.Content = null;
+            Surface.SizeChanged -= OnPopupSizeChanged;
+            Surface.Content = null;
             disposed = true;
         }
 
+        private void UpdateCard(){if(card==null)return;card.Update(pendingLabel,pendingQuota,pendingStale,DateTimeOffset.UtcNow,accent,reset);card.UpdateUsage(usage);}
         public static FrameworkElement BuildContent(string label, QuotaWindow quota, bool stale, DateTimeOffset now, HoverAppearance hoverAppearance = null)
         {
-            HoverAppearance appearance_ = (hoverAppearance ?? new HoverAppearance()).Clone().Normalize();
-            StackPanel panel_ = new StackPanel { Width = appearance_.ContentWidth, MaxWidth = appearance_.ContentWidth };
-            TextBlock heading_ = MakeText(label, appearance_.TitleFontSize, false);
-            heading_.Name = "QuotaHoverHeading";
-            heading_.FontWeight = FontWeights.SemiBold;
-            panel_.Children.Add(heading_);
-            TextBlock remaining_ = MakeText(quota == null ? "额度未知" : quota.RemainingPercent.ToString("0.#", CultureInfo.InvariantCulture) + "%", appearance_.ValueFontSize, false);
-            remaining_.Name = "QuotaHoverRemaining";
-            remaining_.FontWeight = FontWeights.SemiBold;
-            remaining_.Margin = new Thickness(0, 4, 0, 0);
-            if (quota != null)
-            {
-                Run suffix_ = new Run("  剩余") { FontSize = appearance_.DetailFontSize, FontWeight = FontWeights.Normal };
-                suffix_.SetResourceReference(TextElement.ForegroundProperty, "QuotaTooltipSecondary");
-                remaining_.Inlines.Add(suffix_);
-            }
-            panel_.Children.Add(remaining_);
-            Border divider_ = new Border { Height = 1, Margin = new Thickness(0, 9, 0, 8) };
-            divider_.SetResourceReference(Border.BackgroundProperty, "QuotaTooltipBorder");
-            panel_.Children.Add(divider_);
-
-            if (quota == null)
-                panel_.Children.Add(MakeText("服务器尚未返回此额度，重置时间未知。", appearance_.DetailFontSize, true));
-            else if (!quota.ResetsAt.HasValue)
-                panel_.Children.Add(MakeText("服务器未提供重置时间。", appearance_.DetailFontSize, true));
-            else
-            {
-                AddDetail(panel_, "重置时间", quota.ResetsAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), appearance_);
-                TimeSpan remainingTime_ = quota.ResetsAt.Value - now;
-                if (remainingTime_.TotalSeconds > 0)
-                    AddDetail(panel_, "距重置", FormatCountdown(remainingTime_), appearance_);
-                double? timeFraction_ = QuotaDisplayFormatter.TimeRemainingFraction(quota, now);
-                if (timeFraction_.HasValue)
-                    AddDetail(panel_, "时间剩余", (timeFraction_.Value * 100).ToString("0.#", CultureInfo.InvariantCulture) + "%", appearance_);
-                if (remainingTime_.TotalSeconds <= 0)
-                {
-                    TextBlock expired_ = MakeText("已到预计重置时间，等待服务器确认。", appearance_.DetailFontSize, true);
-                    expired_.Margin = new Thickness(0, 5, 0, 0);
-                    panel_.Children.Add(expired_);
-                }
-            }
-            if (stale)
-            {
-                TextBlock stale_ = MakeText("数据已过期 · 等待刷新", appearance_.DetailFontSize, true);
-                stale_.Margin = new Thickness(0, 7, 0, 0);
-                panel_.Children.Add(stale_);
-            }
-            return panel_;
-        }
-
-        private static string FormatCountdown(TimeSpan remaining)
-        {
-            if (remaining.TotalDays >= 1) return ((int)remaining.TotalDays).ToString(CultureInfo.InvariantCulture) + " 天 " + remaining.Hours + " 小时 " + remaining.Minutes + " 分钟";
-            if (remaining.TotalHours >= 1) return ((int)remaining.TotalHours).ToString(CultureInfo.InvariantCulture) + " 小时 " + remaining.Minutes + " 分钟";
-            return remaining.Minutes + " 分 " + Math.Max(1, remaining.Seconds) + " 秒";
-        }
-
-        private static TextBlock MakeText(string text, double fontSize, bool secondary)
-        {
-            TextBlock block_ = new TextBlock { Text = text, FontSize = fontSize, TextWrapping = TextWrapping.Wrap, FontFamily = new System.Windows.Media.FontFamily("Segoe UI") };
-            block_.SetResourceReference(TextBlock.ForegroundProperty, secondary ? "QuotaTooltipSecondary" : "QuotaTooltipText");
-            return block_;
-        }
-
-        private static void AddDetail(Panel panel, string label, string value, HoverAppearance hoverAppearance)
-        {
-            Grid row_ = new Grid { Margin = new Thickness(0, 0, 0, 4) };
-            row_.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(65, hoverAppearance.DetailFontSize * 5.3)) });
-            row_.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            row_.Children.Add(MakeText(label, hoverAppearance.DetailFontSize, true));
-            TextBlock value_ = MakeText(value, hoverAppearance.DetailFontSize, false);
-            Grid.SetColumn(value_, 1);
-            row_.Children.Add(value_);
-            panel.Children.Add(row_);
+            var view_=new QuotaCardView((hoverAppearance??new HoverAppearance()).Clone().Normalize(),(hoverAppearance==null||hoverAppearance.ShowTokenUsage)&&label.StartsWith("Codex",StringComparison.OrdinalIgnoreCase),null,null,null);
+            view_.Update(label,quota,stale,now,Color.FromRgb(131,184,255),Color.FromRgb(180,190,200));return view_;
         }
     }
 }

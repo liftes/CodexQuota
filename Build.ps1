@@ -36,6 +36,7 @@ function RunVerification {
     if ($LASTEXITCODE -ne 0) { throw "$Name failed." }
 }
 if ($RunTests) {
+    RunVerification 'TokenUsageTests' @('src\TokenUsageStore.cs','tests\TokenUsageTests.cs')
     RunVerification 'CoreTests' @('src\Core.cs','tests\CoreTests.cs')
     RunVerification 'GeminiProviderTests' @('src\Core.cs','src\GeminiProvider.cs','tests\GeminiProviderTests.cs')
     RunVerification 'GeminiWebProviderTests' @('src\Core.cs','src\GeminiWebProvider.cs','tests\GeminiWebProviderTests.cs')
@@ -45,7 +46,7 @@ if ($RunTests) {
     RunVerification 'TaskbarHostTests' @('src\TaskbarHost.cs','tests\TaskbarHostTests.cs')
     RunVerification 'ApplicationTests' @('tests\ApplicationTests.cs')
     RunVerification 'ThemeTests' @('src\Native.cs','src\AdaptivePalette.cs','src\UiTheme.cs','tests\ThemeTests.cs')
-    RunVerification 'HoverTests' @('src\Core.cs','src\RingControl.cs','src\Native.cs','src\AdaptivePalette.cs','src\UiTheme.cs','src\HoverAppearance.cs','src\QuotaHoverPresenter.cs','tests\HoverTests.cs')
+    RunVerification 'HoverTests' @('src\Core.cs','src\RingControl.cs','src\Native.cs','src\AdaptivePalette.cs','src\UiTheme.cs','src\HoverAppearance.cs','src\QuotaHoverPresenter.cs','src\QuotaCardView.cs','src\TokenUsageStore.cs','tests\HoverTests.cs')
     RunVerification 'StartupTests' @('src\StartupRegistration.cs','tests\StartupTests.cs')
     RunVerification 'SchedulerTests' @('src\Core.cs','src\QuotaPollScheduler.cs','tests\SchedulerTests.cs')
 }

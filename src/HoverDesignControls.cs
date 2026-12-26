@@ -14,6 +14,7 @@ namespace CodexQuota
         private readonly List<NumberEditor> editors = new List<NumberEditor>();
         private readonly ContentControl preview;
         private bool disposed;
+        private ComboBox providerPreview;
         private bool refreshing;
 
         public HoverDesignControls(UserSettings settings, Action changed)
@@ -37,16 +38,21 @@ namespace CodexQuota
                 () => settings.HoverValueFontSize, value_ => settings.HoverValueFontSize = value_);
             AddEditor(panel_, "明细字号", "HoverDetail", 10, 24, 1,
                 () => settings.HoverDetailFontSize, value_ => settings.HoverDetailFontSize = value_);
-            AddEditor(panel_, "内容宽度", "HoverWidth", 240, 480, 10,
+            AddEditor(panel_, "内容宽度", "HoverWidth", 240, 600, 10,
                 () => settings.HoverContentWidth, value_ => settings.HoverContentWidth = value_);
             WrapPanel presets_ = new WrapPanel { Margin = new Thickness(0, 3, 0, 8) };
             Button compact_ = new Button { Name = "HoverCompactPreset", Content = "紧凑（默认）", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 4) };
             Button relaxed_ = new Button { Name = "HoverRelaxedPreset", Content = "宽松", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 0, 4) };
-            compact_.Click += delegate { SetPreset(12, 22, 13, 300); };
-            relaxed_.Click += delegate { SetPreset(14, 28, 18, 360); };
+            compact_.Click += delegate { SetPreset(16, 34, 13, 460); };
+            relaxed_.Click += delegate { SetPreset(17, 36, 15, 500); };
             presets_.Children.Add(compact_);
             presets_.Children.Add(relaxed_);
             panel_.Children.Add(presets_);
+            var showRing_=new CheckBox{Content="显示卡片双环",IsChecked=settings.ShowCardRing};showRing_.Click+=delegate{settings.ShowCardRing=showRing_.IsChecked==true;NotifyChange();};panel_.Children.Add(showRing_);
+            var showUsage_=new CheckBox{Content="显示本机 Token 历史",IsChecked=settings.ShowTokenUsage};showUsage_.Click+=delegate{settings.ShowTokenUsage=showUsage_.IsChecked==true;NotifyChange();};panel_.Children.Add(showUsage_);
+            TextBlock usageHelp_ = MakeText("历史每日核对，今日用量在查看卡片时低频增量更新。自动保留最近90天；关闭显示后仍清理过期缓存。", 12);
+            usageHelp_.Margin = new Thickness(0, 3, 0, 6); panel_.Children.Add(usageHelp_);
+            providerPreview=new ComboBox{Margin=new Thickness(0,8,0,8)};foreach(string name_ in new[]{"Codex","Gemini","Antigravity"})providerPreview.Items.Add(name_);providerPreview.SelectedIndex=0;providerPreview.SelectionChanged+=delegate{RefreshPreview();};panel_.Children.Add(providerPreview);
             TextBlock caption_ = MakeText("示例预览（不代表当前额度）", 12);
             caption_.Margin = new Thickness(0, 0, 0, 6);
             panel_.Children.Add(caption_);
@@ -57,7 +63,7 @@ namespace CodexQuota
                 Name = "HoverPreviewViewport", Content = preview,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                MaxHeight = 320, HorizontalContentAlignment = HorizontalAlignment.Left
+                MaxHeight = 560, HorizontalContentAlignment = HorizontalAlignment.Left
             };
             panel_.Children.Add(viewport_);
             Expanded += delegate { Dispatcher.BeginInvoke(new Action(delegate { if (!disposed && IsLoaded) BringIntoView(); })); };
@@ -139,17 +145,14 @@ namespace CodexQuota
         public void RefreshPreview()
         {
             if (disposed || preview == null) return;
-            HoverAppearance appearance_ = new HoverAppearance
-            {
-                TitleFontSize = settings.HoverTitleFontSize,
-                ValueFontSize = settings.HoverValueFontSize,
-                DetailFontSize = settings.HoverDetailFontSize,
-                ContentWidth = settings.HoverContentWidth
-            };
+            HoverAppearance appearance_ = settings.GetHoverAppearance();
             appearance_.Normalize();
             DateTimeOffset now_ = DateTimeOffset.UtcNow;
             QuotaWindow quota_ = new QuotaWindow { UsedPercent = 32, WindowDurationMins = 300, ResetsAt = now_.AddMinutes(160) };
-            preview.Content = QuotaHoverPresenter.BuildContent("五小时额度", quota_, false, now_, appearance_);
+            string provider_=Convert.ToString(providerPreview.SelectedItem);
+            var view_=new QuotaCardView(appearance_,provider_=="Codex"&&settings.ShowTokenUsage,null,null,null);
+            view_.Update(provider_+" · 五小时额度",quota_,false,now_,(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(provider_=="Codex"?settings.FiveHourColor:provider_=="Gemini"?settings.GeminiFiveHourColor:settings.AntigravityFiveHourColor),(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(settings.ResetColor));
+            var sample_=new TokenUsageSnapshot{Available=true};for(int i_=0;i_<90;i_++)sample_.Days[DateTime.Today.AddDays(-i_).ToString("yyyy-MM-dd")]=new TokenTotals{Total=(i_*91231L+128400)%400000};view_.UpdateUsage(sample_);preview.Content=view_;
             preview.MaxWidth = appearance_.ContentWidth + 32;
             preview.SetResourceReference(Control.BackgroundProperty, "QuotaTooltipSurface");
             preview.SetResourceReference(Control.ForegroundProperty, "QuotaTooltipText");

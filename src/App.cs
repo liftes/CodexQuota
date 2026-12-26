@@ -21,8 +21,8 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("CodexQuota")]
 [assembly: AssemblyDescription("Local Codex and Gemini quota rings for Windows 11")]
-[assembly: AssemblyVersion("0.9.0.0")]
-[assembly: AssemblyFileVersion("0.9.0.0")]
+[assembly: AssemblyVersion("0.9.1.0")]
+[assembly: AssemblyFileVersion("0.9.1.0")]
 
 namespace CodexQuota
 {
@@ -89,6 +89,46 @@ namespace CodexQuota
         private System.Drawing.Icon appIcon;
         private TaskbarHost taskbarHost;
         private QuotaHoverPresenter hoverPresenter;
+        private TokenUsageStore tokenStore;
+        private bool tokenReading;
+        private DateTime tokenMaintenanceDay = DateTime.MinValue;
+        private DateTime tokenReconciliationDay = DateTime.MinValue;
+        private DateTimeOffset tokenTodayAttempt = DateTimeOffset.MinValue;
+        private void RequestTokenUsage() { UpdateTokenUsage(false); }
+        private async void UpdateTokenUsage(bool manual)
+        {
+            if (isRendering || isClosing || tokenReading || settings == null) return;
+            DateTimeOffset now_ = DateTimeOffset.Now;
+            DateTime day_ = now_.Date;
+            bool reconcile_ = settings.ShowTokenUsage && IsCodexEnabled();
+            bool viewing_ = hoverPresenter != null && hoverPresenter.Popup.IsOpen && (hoverPresenter.CurrentKey ?? "").StartsWith("codex:", StringComparison.Ordinal);
+            int interval_ = manual ? 15 : saverActive ? 300 : 60;
+            bool refreshToday_ = reconcile_ && (viewing_ || manual) && (now_ - tokenTodayAttempt).TotalSeconds >= interval_;
+            bool dailyDue_ = tokenMaintenanceDay != day_ || (reconcile_ && tokenReconciliationDay != day_);
+            if (!dailyDue_ && !refreshToday_) return;
+            tokenReading = true;
+            tokenMaintenanceDay = day_;
+            if (reconcile_) tokenReconciliationDay = day_;
+            if (refreshToday_) tokenTodayAttempt = now_;
+            try
+            {
+                if (tokenStore == null) tokenStore = TokenUsageStore.ForCurrentUser(UserSettings.DataDirectory);
+                var data_ = await Task.Run(() => tokenStore.Maintain(now_, reconcile_, refreshToday_, interval_));
+                if (data_.LastTodayCheckedAt.HasValue && data_.LastTodayCheckedAt.Value > tokenTodayAttempt) tokenTodayAttempt = data_.LastTodayCheckedAt.Value;
+                if (!isClosing && hoverPresenter != null) hoverPresenter.SetUsage(data_);
+            }
+            catch (Exception) { }
+            finally { tokenReading = false; }
+        }
+        private async void RefreshCardProvider(string key)
+        {
+            if(key==null)return; if(key.StartsWith("codex:"))UpdateTokenUsage(true); var state_=key.StartsWith("codex:")?codexState:key.StartsWith("gemini:")?geminiState:antigravityState;
+            if(state_==null)return;
+            if(networkUnavailable){hoverPresenter.SetRefreshStatus(key,"离线 · 无法刷新",false);return;}
+            if(state_.IsRefreshing){hoverPresenter.SetRefreshStatus(key,"正在刷新…",false);return;}
+            if(state_.Id=="gemini"&&(DateTimeOffset.UtcNow-state_.LastAttemptAt).TotalSeconds<60){hoverPresenter.SetRefreshStatus(key,"请稍后刷新",false);return;}
+            hoverPresenter.SetRefreshStatus(key,"正在刷新…",true); await RefreshProviderAsync(state_); if(!isClosing){hoverPresenter.SetRefreshStatus(key,state_.LastRefreshFailed?"刷新失败 · 重试":"↻  立即刷新",false);}
+        }
         private HoverDesignControls hoverDesign;
         private int nativeHoverIndex = -1;
         private Rect lastTaskbarBounds = Rect.Empty;
@@ -143,6 +183,7 @@ namespace CodexQuota
         {
             NativeMethods.EnableDpiAwareness();
             if (args.Length == 2 && args[0] == "--probe") return Probe(args[1]);
+            if(args.Length==2 && (args[0]=="--render-card-dark"||args[0]=="--render-card-light")){RenderCard(args[1], args[0].EndsWith("dark")?"Dark":"Light");return 0;}
             if (args.Length == 2 && args[0] == "--render-preview") { RenderPreview(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--render-settings") { RenderSettings(args[1]); return 0; }
             if (args.Length == 2 && args[0] == "--render-settings-dark") { RenderSettings(args[1],"Dark"); return 0; }
@@ -293,6 +334,7 @@ namespace CodexQuota
             clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(saverActive ? 15 : 5) };
             clockTimer.Tick += delegate { TickLocalUi(); };
             clockTimer.Start();
+            RequestTokenUsage();
             // Placement checks never query CLI or wait for quota updates.
             recoveryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
             recoveryTimer.Tick += delegate
@@ -377,6 +419,8 @@ namespace CodexQuota
         {
             EnsureProviderStates();
             hoverPresenter = new QuotaHoverPresenter();
+            hoverPresenter.OpenSettings=ShowDetails;hoverPresenter.RefreshProvider=RefreshCardProvider;hoverPresenter.RequestUsage=RequestTokenUsage;hoverPresenter.Closed=UpdateClockCadence;
+            hoverPresenter.TokenExpansionChanged=delegate(int level) { settings.TokenExpansionLevel=level; SaveSettings(); };
             hoverPresenter.SetAppearance(settings.GetHoverAppearance());
             overlay = new Window { Title = "CodexQuota", Width = 78, Height = 36, WindowStyle = WindowStyle.None,
                 AllowsTransparency = true, Background = Brushes.Transparent, ShowInTaskbar = false, ShowActivated = false,
@@ -500,6 +544,7 @@ namespace CodexQuota
         private void TickLocalUi()
         {
             if (isClosing) return;
+            RequestTokenUsage();
             DateTimeOffset now_ = DateTimeOffset.UtcNow;
             bool codexStale_ = IsProviderStale(codexState);
             bool agyStale_ = IsProviderStale(antigravityState);
@@ -1075,6 +1120,7 @@ namespace CodexQuota
         private void BeginRingHover(int index, RingControl source)
         {
             if (contextMenuOpen) { nativeHoverIndex = -1; UpdateClockCadence(); if (hoverPresenter != null) hoverPresenter.Close(); return; }
+            if(index<0){if(hoverPresenter!=null)hoverPresenter.LeaveRing();nativeHoverIndex=-1;UpdateClockCadence();return;}
             nativeHoverIndex = index;
             UpdateClockCadence();
             if (hoverPresenter == null) return;
@@ -1082,13 +1128,14 @@ namespace CodexQuota
             RingSlot slot_ = activeSlots[index];
             double scale_ = ConfigureHoverAnchor(index, source);
             System.Drawing.Point cursor_ = Forms.Cursor.Position;
-            hoverPresenter.ShowAfterDelay(slot_.Key, slot_.Title, slot_.Quota, slot_.IsStale, cursor_.X, cursor_.Y, scale_);
+            hoverPresenter.SetColors((Color)ColorConverter.ConvertFromString(slot_.ColorHex),(Color)ColorConverter.ConvertFromString(settings.ResetColor));
+            hoverPresenter.ShowAfterDelay(slot_.Key, slot_.ProviderId=="codex"&&!slot_.Title.StartsWith("Codex")?"Codex · "+slot_.Title:slot_.Title, slot_.Quota, slot_.IsStale, cursor_.X, cursor_.Y, scale_);
         }
 
         private void UpdateClockCadence()
         {
             if (clockTimer == null || isClosing) return;
-            TimeSpan interval_ = TimeSpan.FromSeconds(nativeHoverIndex >= 0 || (details != null && details.IsVisible) ? 1 : saverActive ? 15 : 5);
+            TimeSpan interval_ = TimeSpan.FromSeconds(nativeHoverIndex >= 0 || (hoverPresenter!=null && hoverPresenter.Popup.IsOpen) || (details != null && details.IsVisible) ? 1 : saverActive ? 15 : 5);
             if (clockTimer.Interval != interval_) clockTimer.Interval = interval_;
         }
 
@@ -1127,10 +1174,14 @@ namespace CodexQuota
 
         private void UpdateNativeHover()
         {
-            if (contextMenuOpen || hoverPresenter == null || nativeHoverIndex < 0 || nativeHoverIndex >= activeSlots.Count) return;
-            RingSlot slot_ = activeSlots[nativeHoverIndex];
-            ConfigureHoverAnchor(nativeHoverIndex, taskbarHost != null && taskbarHost.IsAlive ? null : slot_.Control);
-            hoverPresenter.Update(slot_.Key, slot_.Title, slot_.Quota, slot_.IsStale);
+            if (contextMenuOpen || hoverPresenter == null) return;
+            int index_=nativeHoverIndex>=0?nativeHoverIndex:FindSlotIndexByKey(hoverPresenter.CurrentKey);
+            if(index_<0||index_>=activeSlots.Count){if(hoverPresenter.Popup.IsOpen)hoverPresenter.Close();UpdateClockCadence();return;}
+            RingSlot slot_ = activeSlots[index_];
+            ConfigureHoverAnchor(index_, taskbarHost != null && taskbarHost.IsAlive ? null : slot_.Control);
+            hoverPresenter.SetColors((Color)ColorConverter.ConvertFromString(slot_.ColorHex),(Color)ColorConverter.ConvertFromString(settings.ResetColor));
+            hoverPresenter.Update(slot_.Key, slot_.ProviderId=="codex"&&!slot_.Title.StartsWith("Codex")?"Codex · "+slot_.Title:slot_.Title, slot_.Quota, slot_.IsStale);
+
         }
 
         private bool TryAttachToTaskbar(AnchorResult anchor, IntPtr parent)
@@ -1388,7 +1439,7 @@ namespace CodexQuota
             UiTheme.Apply(settings.ThemeMode); isLight = UiTheme.IsLight;
             double availableWidth_ = Math.Max(280, SystemParameters.WorkArea.Width - 32);
             double availableHeight_ = Math.Max(160, SystemParameters.WorkArea.Height - 60);
-            details = new Window { Title = "CodexQuota v0.9.0 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
+            details = new Window { Title = "CodexQuota v0.9.1 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
                 MinWidth = Math.Min(390, availableWidth_), MaxWidth = availableWidth_, MinHeight = Math.Min(420, availableHeight_), MaxHeight = availableHeight_,
                 ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 ShowInTaskbar = false, ShowActivated = !isRendering, Opacity = isRendering ? 0 : 1, Topmost = true, Background = new SolidColorBrush(isLight ? Color.FromRgb(246, 246, 246) : Color.FromRgb(35, 35, 35)),
@@ -2102,7 +2153,7 @@ namespace CodexQuota
         private static void RenderPreview(string outputPath)
         {
             StackPanel panel_ = new StackPanel { Width = 340, Background = new SolidColorBrush(Color.FromRgb(35, 35, 35)), Margin = new Thickness(0) };
-            TextBlock title_ = new TextBlock { Text = "CodexQuota · v0.9.0", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
+            TextBlock title_ = new TextBlock { Text = "CodexQuota · v0.9.1", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
             panel_.Children.Add(title_);
             panel_.Children.Add(new TextBlock { Text = "界面验证 · 以下为示例数据", Foreground = Brushes.DarkGray, FontSize = 12, Margin = new Thickness(20, 0, 20, 16) });
             foreach (string mode_ in new[] { "Label", "Percent", "ResetPercent", "None" })
@@ -2122,6 +2173,15 @@ namespace CodexQuota
             using (FileStream stream_ = File.Create(outputPath)) encoder_.Save(stream_);
         }
 
+        private static void RenderCard(string outputPath,string theme)
+        {
+            var application_=new Application();UiTheme.Apply(theme);
+            var appearance_=new HoverAppearance();var card_=new QuotaCardView(appearance_,true,null,null,null);
+            var now_=new DateTimeOffset(2026,12,26,21,42,51,TimeSpan.FromHours(8));card_.Update("Codex · 五小时额度",new QuotaWindow{UsedPercent=79,WindowDurationMins=300,ResetsAt=now_.AddSeconds(10998)},false,now_,Color.FromRgb(131,184,255),Color.FromRgb(180,190,200));
+            var data_=new TokenUsageSnapshot{Available=true};for(int i_=0;i_<90;i_++)if(i_%7!=2)data_.Days[DateTime.Today.AddDays(-i_).ToString("yyyy-MM-dd")]=new TokenTotals{Total=(i_*91231L+128400)%400000};card_.UpdateUsage(data_);card_.SetExpansionLevel(2);
+            var surface_=new ContentControl{Content=card_,Padding=new Thickness(20,18,20,18),BorderThickness=new Thickness(1)};surface_.SetResourceReference(FrameworkElement.StyleProperty,"QuotaHoverCardStyle");surface_.Measure(new Size(appearance_.ContentWidth+42,Double.PositiveInfinity));surface_.Arrange(new Rect(new Point(),surface_.DesiredSize));surface_.UpdateLayout();
+            var bitmap_=new RenderTargetBitmap((int)Math.Ceiling(surface_.ActualWidth),(int)Math.Ceiling(surface_.ActualHeight),96,96,PixelFormats.Pbgra32);bitmap_.Render(surface_);var encoder_=new PngBitmapEncoder();encoder_.Frames.Add(BitmapFrame.Create(bitmap_));using(var stream_=File.Create(outputPath))encoder_.Save(stream_);application_.Shutdown();
+        }
         private static void RenderSettings(string outputPath, string themeMode = "Light", bool showHoverDesign = false)
         {
             QuotaApplication application_ = new QuotaApplication { settings = new UserSettings { ThemeMode = themeMode, RingSize = 22 }, isLight = themeMode != "Dark", isRendering = true,
