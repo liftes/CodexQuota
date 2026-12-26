@@ -43,7 +43,7 @@ namespace CodexQuota
             UseLayoutRounding=true; SnapsToDevicePixels=true;
             Grid header_=new Grid(); header_.ColumnDefinitions.Add(new ColumnDefinition()); header_.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             StackPanel left_=new StackPanel{VerticalAlignment=VerticalAlignment.Center}; heading=Text("",appearance.TitleFontSize,false); heading.Name="QuotaHoverHeading";heading.FontWeight=FontWeights.SemiBold;left_.Children.Add(heading);
-            value=Text("",appearance.ValueFontSize,false);value.Name="QuotaHoverRemaining";value.FontWeight=FontWeights.Bold;value.Margin=new Thickness(0,6,0,0);left_.Children.Add(value);header_.Children.Add(left_);
+            value=Text("",appearance.ValueFontSize,false);value.Name="QuotaHoverRemaining";value.FontWeight=FontWeights.Bold;value.Margin=new Thickness(0,3,0,0);left_.Children.Add(value);header_.Children.Add(left_);
             ring=new RingControl{Width=60,Height=60,CenterDisplay="None",ShowResetRing=true,ResetRingPlacement="Inner",Margin=new Thickness(10,0,0,0),TrackOpacity=.35};ring.Visibility=appearance.ShowCardRing?Visibility.Visible:Visibility.Collapsed;Grid.SetColumn(ring,1);header_.Children.Add(ring);Children.Add(header_);Line();
             Grid grid_=new Grid();grid_.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star)});grid_.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});for(int i_=0;i_<3;i_++)grid_.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             Put(grid_,Text("下次重置",appearance.DetailFontSize,true),0,0);Put(grid_,Text("距重置",appearance.DetailFontSize,true),0,1);
