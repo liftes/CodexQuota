@@ -175,7 +175,8 @@ internal static class HoverTests
             Check(contentText_.Contains("50%"), "Time remaining percent uses server duration.");
             Check(contentText_.Contains(quota_.ResetsAt.Value.ToLocalTime().ToString("HH:mm:ss")), "Local reset time includes seconds.");
             Check(content_.DesiredSize.Width==460 && content_.DesiredSize.Height>150,"New card layout uses the expanded default width.");
-            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(125)+TimeSpan.FromSeconds(3))=="125:00:03","Weekly countdown retains total hours.");
+            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(24))=="1天 00:00:00" && QuotaCardView.FormatCountdown(TimeSpan.FromHours(23)+TimeSpan.FromSeconds(59))=="23:00:59", "Countdown changes format at midnight-length boundary.");
+            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(125)+TimeSpan.FromSeconds(3))=="5天 05:00:03","Weekly countdown splits days and hours.");
             var invalid_=new HoverAppearance{TitleFontSize=Double.NaN,ValueFontSize=Double.PositiveInfinity,ContentWidth=Double.NaN}.Normalize();
             Check(invalid_.TitleFontSize==16&&invalid_.ValueFontSize==34&&invalid_.ContentWidth==460,"Invalid appearance uses new defaults.");
             var custom_=QuotaHoverPresenter.BuildContent("Gemini · 周额度",quota_,true,now_,new HoverAppearance{ContentWidth=420,TitleFontSize=15,ValueFontSize=31,DetailFontSize=17});
@@ -315,7 +316,8 @@ internal static class HoverTests
             Check(card_.ExpansionLevel==2 && Text(card_).Contains("128.4k"), "Theme changes retain expansion and history.");
             Grid footer_ = (Grid)FindNamed(card_,"QuotaCardFooter");
             Button settingsButton_=(Button)FindNamed(footer_,"QuotaSettingsButton"), refreshButton_=(Button)FindNamed(footer_,"QuotaRefreshButton"), expansionButton_=(Button)FindNamed(footer_,"TokenExpansionToggle");
-            Check(settingsButton_.Width==refreshButton_.Width && refreshButton_.Width==expansionButton_.Width && ((FrameworkElement)settingsButton_.Content).Width==((FrameworkElement)refreshButton_.Content).Width,"Every footer icon has identical size.");
+            Check(settingsButton_.Width==refreshButton_.Width && refreshButton_.Width==expansionButton_.Width && ((FrameworkElement)settingsButton_.Content).Width==((FrameworkElement)refreshButton_.Content).Width,"Footer buttons retain matching hit targets and settings/refresh icons.");
+            Check(((FrameworkElement)expansionButton_.Content).Width<((FrameworkElement)settingsButton_.Content).Width && !Text(card_).Contains("上次核对"),"Expansion glyph is quieter and usage check time is omitted from the card.");
             Check(!HasNamed((FrameworkElement)FindNamed(card_,"TokenTodayRow"),"TokenExpansionToggle"),"Today row is not an expansion button.");
             Grid totals_=(Grid)FindNamed(card_,"TokenPeriodTotals");
             Check(totals_.Children[0] is StackPanel && ((StackPanel)totals_.Children[0]).HorizontalAlignment==HorizontalAlignment.Left && ((StackPanel)totals_.Children[1]).HorizontalAlignment==HorizontalAlignment.Center && ((StackPanel)totals_.Children[2]).HorizontalAlignment==HorizontalAlignment.Right,"Period totals align left, center and right.");

@@ -90,6 +90,8 @@ namespace CodexQuota
         private TaskbarHost taskbarHost;
         private QuotaHoverPresenter hoverPresenter;
         private TokenUsageStore tokenStore;
+        private TokenUsageSnapshot tokenUsageSnapshot;
+        private TextBlock tokenUsageLogText;
         private bool tokenReading;
         private DateTime tokenMaintenanceDay = DateTime.MinValue;
         private DateTime tokenReconciliationDay = DateTime.MinValue;
@@ -101,7 +103,7 @@ namespace CodexQuota
             DateTimeOffset now_ = DateTimeOffset.Now;
             DateTime day_ = now_.Date;
             bool reconcile_ = settings.ShowTokenUsage && IsCodexEnabled();
-            bool viewing_ = hoverPresenter != null && hoverPresenter.Popup.IsOpen && (hoverPresenter.CurrentKey ?? "").StartsWith("codex:", StringComparison.Ordinal);
+            bool viewing_ = (hoverPresenter != null && hoverPresenter.Popup.IsOpen && (hoverPresenter.CurrentKey ?? "").StartsWith("codex:", StringComparison.Ordinal)) || (tokenUsageLogText != null && tokenUsageLogText.IsVisible);
             int interval_ = manual ? 15 : saverActive ? 300 : 60;
             bool refreshToday_ = reconcile_ && (viewing_ || manual) && (now_ - tokenTodayAttempt).TotalSeconds >= interval_;
             bool dailyDue_ = tokenMaintenanceDay != day_ || (reconcile_ && tokenReconciliationDay != day_);
@@ -115,10 +117,30 @@ namespace CodexQuota
                 if (tokenStore == null) tokenStore = TokenUsageStore.ForCurrentUser(UserSettings.DataDirectory);
                 var data_ = await Task.Run(() => tokenStore.Maintain(now_, reconcile_, refreshToday_, interval_));
                 if (data_.LastTodayCheckedAt.HasValue && data_.LastTodayCheckedAt.Value > tokenTodayAttempt) tokenTodayAttempt = data_.LastTodayCheckedAt.Value;
-                if (!isClosing && hoverPresenter != null) hoverPresenter.SetUsage(data_);
+                tokenUsageSnapshot = data_;
+                if (!isClosing)
+                {
+                    if (hoverPresenter != null) hoverPresenter.SetUsage(data_);
+                    UpdateTokenUsageLog();
+                }
             }
-            catch (Exception) { }
+            catch (Exception) { if (tokenUsageLogText != null) tokenUsageLogText.Text = "Token 日志读取失败；可稍后重试。"; }
             finally { tokenReading = false; }
+        }
+        private void UpdateTokenUsageLog()
+        {
+            if (tokenUsageLogText == null) return;
+            TokenUsageSnapshot data_ = tokenUsageSnapshot;
+            if (data_ == null) { tokenUsageLogText.Text = "本机 Token 日志：尚未核对。"; return; }
+            string latestDay_ = null;
+            foreach (string day_ in data_.Days.Keys)
+                if (String.CompareOrdinal(day_, latestDay_) > 0) latestDay_ = day_;
+            tokenUsageLogText.Text = "今日用量：" + (data_.At(DateTime.Today) == null ? "暂无本机记录" : data_.TodaySum(DateTime.Today))
+                + "\n最近记录日期：" + (latestDay_ ?? "无")
+                + "\n今日上次核对：" + (data_.LastTodayCheckedAt.HasValue ? data_.LastTodayCheckedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "尚未核对")
+                + "\n历史上次核对：" + (data_.LastCheckedAt.HasValue ? data_.LastCheckedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "尚未核对")
+                + "\n读取状态：" + (data_.TodayCheckComplete ? "本机日志核对完成" : "日志缺失或读取不完整")
+                + "\n数据来源：本机 Codex 会话日志，不包含未同步到本机的会话。";
         }
         private async void RefreshCardProvider(string key)
         {
@@ -974,6 +996,7 @@ namespace CodexQuota
         private async Task RefreshAsync()
         {
             EnsureProviderStates();
+            UpdateTokenUsage(true);
             List<Task> tasks_ = new List<Task>();
             if (IsCodexEnabled()) tasks_.Add(RefreshProviderAsync(codexState));
             if (IsAntigravityEnabled()) tasks_.Add(RefreshProviderAsync(antigravityState));
@@ -1464,6 +1487,18 @@ namespace CodexQuota
             anchorText = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0), LineHeight = 16 };
             anchorText.SetResourceReference(TextBlock.ForegroundProperty, "QuotaTooltipSecondary");
             quotaPanel_.Children.Add(anchorText);
+            StackPanel logPanel_ = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+            tokenUsageLogText = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
+            tokenUsageLogText.SetResourceReference(TextBlock.ForegroundProperty, "QuotaTooltipSecondary");
+            logPanel_.Children.Add(tokenUsageLogText);
+            Button refreshLog_ = MakeButton("核对本机 Token 日志");
+            refreshLog_.Margin = new Thickness(0, 6, 0, 0);
+            refreshLog_.Click += delegate { UpdateTokenUsage(true); };
+            logPanel_.Children.Add(refreshLog_);
+            Expander logExpander_ = new Expander { Header = "日志与 Token 统计", Content = logPanel_, Margin = new Thickness(0, 10, 0, 0) };
+            logExpander_.Expanded += delegate { UpdateTokenUsageLog(); UpdateTokenUsage(false); };
+            quotaPanel_.Children.Add(logExpander_);
+            UpdateTokenUsageLog();
             quotaPanel_.Children.Add(new Separator { Margin = new Thickness(0, 12, 0, 10) });
             AddVerticalAdjustment(quotaPanel_);
             AddHorizontalAdjustment(quotaPanel_);
@@ -1752,6 +1787,7 @@ namespace CodexQuota
                 if (hoverDesign != null) { hoverDesign.Dispose(); hoverDesign = null; }
                 details = null;
                 accountText = fiveHourText = weeklyText = updateText = stateText = anchorText = null;
+                tokenUsageLogText = null;
                 taskbarSampleStatusText = null;
                 powerStatusText = null;
                 providerOverviewPanel = null;

@@ -32,8 +32,8 @@ namespace CodexQuota
         {
             TokenTotals total_ = At(today);
             if (total_ != null) return Format(total_.Total);
-            DateTimeOffset? check_ = LastTodayCheckedAt ?? LastCheckedAt;
-            return check_.HasValue && check_.Value.LocalDateTime.Date == today.Date && TodayCheckComplete ? "0" : "--";
+            // A completed local scan does not prove that every session wrote a log.
+            return "--";
         }
         public static string Format(long value) { return value>=1000000000 ? (value/1000000000.0).ToString("0.##",CultureInfo.InvariantCulture)+"B" : value>=1000000 ? (value/1000000.0).ToString("0.##",CultureInfo.InvariantCulture)+"M" : value>=1000 ? (value/1000.0).ToString("0.#",CultureInfo.InvariantCulture)+"k" : value.ToString(CultureInfo.InvariantCulture); }
     }
@@ -77,7 +77,7 @@ namespace CodexQuota
                 if(total_==null || Read(total_,"total_tokens")==null)return;
                 DateTimeOffset time_; if(!DateTimeOffset.TryParse(Convert.ToString(Read(e_,"timestamp"),CultureInfo.InvariantCulture),CultureInfo.InvariantCulture,DateTimeStyles.RoundtripKind,out time_))return;
                 var current_=Totals(total_); TokenTotals delta_=cursor.Last==null || current_.Total<cursor.Last.Total ? (last_!=null?Totals(last_):current_) : current_.Delta(cursor.Last);
-                cursor.Last=current_; if(delta_.Total<=0 || time_.LocalDateTime.Date<cutoff)return;
+                cursor.Last=current_; if(delta_.Total<0 || (delta_.Total==0 && current_.Total!=0) || time_.LocalDateTime.Date<cutoff)return;
                 string key_=time_.LocalDateTime.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture); TokenTotals day_; if(!cursor.Days.TryGetValue(key_,out day_))cursor.Days[key_]=day_=new TokenTotals(); day_.Add(delta_);
             } catch (ArgumentException) {} catch (InvalidOperationException) {} catch (OverflowException) {}
         }
@@ -159,7 +159,7 @@ namespace CodexQuota
             if (maintenanceDue_) RemoveTemporaryFile();
             if (reconciliationDue_)
             {
-                state.LastCheckComplete = Reconcile(cutoff_, cutoff_);
+                state.LastCheckComplete = Reconcile(cutoff_);
                 state.TodayCheckComplete = state.LastCheckComplete;
                 state.LastTodayCheckedUtcTicks = now.UtcDateTime.Ticks;
                 state.LastCheckedDay = dayKey_;
@@ -167,9 +167,9 @@ namespace CodexQuota
             }
             if (todayDue_)
             {
-                // Only files modified today can contain newly recorded today's usage.
-                // Enumerate both roots so an older session resumed today is included.
-                state.TodayCheckComplete = Reconcile(cutoff_, today_);
+                // A synchronized file can have event timestamps newer than its modification date.
+                // Enumerate metadata and read only new or changed recent files.
+                state.TodayCheckComplete = Reconcile(cutoff_);
                 state.LastTodayCheckedUtcTicks = now.UtcDateTime.Ticks;
             }
             bool dirty_ = false;
@@ -207,7 +207,7 @@ namespace CodexQuota
             return snapshot_;
         }
 
-        private bool Reconcile(DateTime cutoff, DateTime modifiedSince)
+        private bool Reconcile(DateTime cutoff)
         {
             var visited_ = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool available_ = false, complete_ = true;
@@ -223,7 +223,7 @@ namespace CodexQuota
                         try
                         {
                             var file_ = new FileInfo(name_);
-                            if (file_.LastWriteTime.Date < modifiedSince) continue;
+                            if (file_.LastWriteTime.Date < cutoff) continue;
                             string id_ = file_.Name;
                             if (!visited_.Add(id_)) continue;
                             Cursor cursor_;
