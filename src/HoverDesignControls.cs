@@ -38,13 +38,15 @@ namespace CodexQuota
                 () => settings.HoverValueFontSize, value_ => settings.HoverValueFontSize = value_);
             AddEditor(panel_, "明细字号", "HoverDetail", 10, 24, 1,
                 () => settings.HoverDetailFontSize, value_ => settings.HoverDetailFontSize = value_);
+            AddEditor(panel_, "热力图标注字号（月、星期）", "HoverHeatmap", 8, 16, 1,
+                () => settings.HoverHeatmapFontSize, value_ => settings.HoverHeatmapFontSize = value_);
             AddEditor(panel_, "基准宽度", "HoverWidth", 240, 600, 10,
                 () => settings.HoverContentWidth, value_ => settings.HoverContentWidth = value_);
             WrapPanel presets_ = new WrapPanel { Margin = new Thickness(0, 3, 0, 8) };
             Button compact_ = new Button { Name = "HoverCompactPreset", Content = "紧凑（默认）", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 4) };
             Button relaxed_ = new Button { Name = "HoverRelaxedPreset", Content = "宽松", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 0, 4) };
-            compact_.Click += delegate { SetPreset(16, 34, 13, 460); };
-            relaxed_.Click += delegate { SetPreset(17, 36, 15, 500); };
+            compact_.Click += delegate { SetPreset(17, 34, 13, 11, 460); };
+            relaxed_.Click += delegate { SetPreset(18, 36, 15, 12, 500); };
             presets_.Children.Add(compact_);
             presets_.Children.Add(relaxed_);
             panel_.Children.Add(presets_);
@@ -119,12 +121,13 @@ namespace CodexQuota
             };
         }
 
-        private void SetPreset(double title, double value, double detail, double width)
+        private void SetPreset(double title, double value, double detail, double heatmap, double width)
         {
             if (disposed) return;
             settings.HoverTitleFontSize = title;
             settings.HoverValueFontSize = value;
             settings.HoverDetailFontSize = detail;
+            settings.HoverHeatmapFontSize = heatmap;
             settings.HoverContentWidth = width;
             refreshing = true;
             foreach (NumberEditor editor_ in editors)
@@ -150,6 +153,9 @@ namespace CodexQuota
             DateTimeOffset now_ = DateTimeOffset.UtcNow;
             QuotaWindow quota_ = new QuotaWindow { UsedPercent = 32, WindowDurationMins = 300, ResetsAt = now_.AddMinutes(160) };
             string provider_=Convert.ToString(providerPreview.SelectedItem);
+            var previous_ = preview.Content as QuotaCardView;
+            if (previous_ != null && provider_ == "Codex" && previous_.ExpansionLevel > 0)
+                appearance_.TokenExpansionLevel = previous_.ExpansionLevel;
             var view_=new QuotaCardView(appearance_,provider_=="Codex"&&settings.ShowTokenUsage,null,null,null);
             view_.Update(provider_+" · 五小时额度",quota_,false,now_,(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(provider_=="Codex"?settings.FiveHourColor:provider_=="Gemini"?settings.GeminiFiveHourColor:settings.AntigravityFiveHourColor),(System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString(settings.ResetColor));
             var sample_=new TokenUsageSnapshot{Available=true};for(int i_=0;i_<90;i_++)sample_.Days[DateTime.Today.AddDays(-i_).ToString("yyyy-MM-dd")]=new TokenTotals{Total=(i_*91231L+128400)%400000};view_.UpdateUsage(sample_);preview.Content=view_;

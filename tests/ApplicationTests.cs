@@ -97,11 +97,15 @@ internal static class ApplicationTests
         TextBox value_ = Find<TextBox>(design_, delegate(TextBox candidate_) { return candidate_.Name == "HoverValueInput"; });
         TextBox detail_ = Find<TextBox>(design_, delegate(TextBox candidate_) { return candidate_.Name == "HoverDetailInput"; });
         TextBox width_ = Find<TextBox>(design_, delegate(TextBox candidate_) { return candidate_.Name == "HoverWidthInput"; });
-        Check(title_.Text == "16" && value_.Text == "34" && detail_.Text == "13" && width_.Text == "460", "Actual hover design inputs display the compact defaults.");
+        Check(title_.Text == "17" && value_.Text == "34" && detail_.Text == "13" && width_.Text == "460", "Actual hover design inputs display the compact defaults.");
         design_.IsExpanded = true;
         details.UpdateLayout();
         ContentControl preview_ = Find<ContentControl>(design_, delegate(ContentControl candidate_) { return candidate_.Name == "HoverDesignPreview"; });
         Check(preview_.Content is FrameworkElement && preview_.IsVisible, "Expanding hover design exposes a populated inline preview.");
+        TextBox heatmap_ = Find<TextBox>(design_, delegate(TextBox candidate_) { return candidate_.Name == "HoverHeatmapInput"; });
+        Check(heatmap_.Text == "11", "Heatmap labels default below detail size.");
+        heatmap_.Text = "10";
+        Check(settings.HoverHeatmapFontSize == 10 && settings.HoverDetailFontSize == 13, "Heatmap editor leaves details unchanged.");
         title_.Text = "16"; value_.Text = "32"; detail_.Text = "17"; width_.Text = "420";
         Check(settings.HoverTitleFontSize == 16 && settings.HoverValueFontSize == 32 && settings.HoverDetailFontSize == 17 && settings.HoverContentWidth == 420,
             "Editing all four hover controls immediately updates the actual settings model.");
@@ -134,12 +138,12 @@ internal static class ApplicationTests
         Button compact_ = Find<Button>(design_,delegate(Button candidate_) { return candidate_.Content is string && ((string)candidate_.Content).StartsWith("紧凑",StringComparison.Ordinal); });
         Button loose_ = Find<Button>(design_,delegate(Button candidate_) { return candidate_.Content is string && ((string)candidate_.Content).StartsWith("宽松",StringComparison.Ordinal); });
         Click(loose_);
-        Check(settings.HoverTitleFontSize == 17 && settings.HoverValueFontSize == 36 && settings.HoverDetailFontSize == 15 && settings.HoverContentWidth == 500,
+        Check(settings.HoverTitleFontSize == 18 && settings.HoverValueFontSize == 36 && settings.HoverDetailFontSize == 15 && settings.HoverContentWidth == 500,
             "Loose preset applies its documented font sizes and width through the actual UI.");
-        Check(title_.Text == "17" && value_.Text == "36" && detail_.Text == "15" && width_.Text == "500",
+        Check(title_.Text == "18" && value_.Text == "36" && detail_.Text == "15" && width_.Text == "500",
             "Loose preset updates all editable input values.");
         Click(compact_);
-        Check(settings.HoverTitleFontSize == 16 && settings.HoverValueFontSize == 34 && settings.HoverDetailFontSize == 13 && settings.HoverContentWidth == 460,
+        Check(settings.HoverTitleFontSize == 17 && settings.HoverValueFontSize == 34 && settings.HoverDetailFontSize == 13 && settings.HoverContentWidth == 460,
             "Compact preset restores the documented defaults through the actual UI.");
         ComboBox theme_ = Find<ComboBox>(details,delegate(ComboBox candidate_) { return candidate_.Items.Count == 3 && object.Equals(candidate_.Items[1],"浅色") && object.Equals(candidate_.Items[2],"深色"); });
         Color darkSurface_ = ((SolidColorBrush)preview_.Background).Color;

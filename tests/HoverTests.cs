@@ -178,7 +178,7 @@ internal static class HoverTests
             Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(24))=="1-00:00:00" && QuotaCardView.FormatCountdown(TimeSpan.FromHours(23)+TimeSpan.FromSeconds(59))=="23:00:59", "Countdown changes format at midnight-length boundary.");
             Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(125)+TimeSpan.FromSeconds(3))=="5-05:00:03","Weekly countdown splits days and hours.");
             var invalid_=new HoverAppearance{TitleFontSize=Double.NaN,ValueFontSize=Double.PositiveInfinity,ContentWidth=Double.NaN}.Normalize();
-            Check(invalid_.TitleFontSize==16&&invalid_.ValueFontSize==34&&invalid_.ContentWidth==460,"Invalid appearance uses new defaults.");
+            Check(invalid_.TitleFontSize==17&&invalid_.ValueFontSize==34&&invalid_.ContentWidth==460,"Invalid appearance uses new defaults.");
             var custom_=QuotaHoverPresenter.BuildContent("Gemini · 周额度",quota_,true,now_,new HoverAppearance{ContentWidth=420,TitleFontSize=15,ValueFontSize=31,DetailFontSize=17});
             Check(custom_.Width==420&&Blocks(custom_).Exists(x=>x.Name=="QuotaHoverRemaining"&&x.FontSize==31),"Card preserves custom sizing.");
             Check(!Text(custom_).Contains("Token 用量"),"Other providers do not invent token data.");
@@ -324,7 +324,7 @@ internal static class HoverTests
             Grid totals_=(Grid)FindNamed(card_,"TokenPeriodTotals");
             Check(totals_.Children[0] is StackPanel && ((StackPanel)totals_.Children[0]).HorizontalAlignment==HorizontalAlignment.Left && ((StackPanel)totals_.Children[1]).HorizontalAlignment==HorizontalAlignment.Center && ((StackPanel)totals_.Children[2]).HorizontalAlignment==HorizontalAlignment.Right,"Period totals align left, center and right.");
             Grid heatmap_=(Grid)FindNamed(card_,"TokenHeatmap");
-            Check(Blocks(heatmap_).TrueForAll(x=>x.FontSize==13),"Month and weekday labels use the shared detail font.");
+            Check(Blocks(heatmap_).TrueForAll(x=>x.FontSize==11),"Month and weekday labels use smaller independent text.");
             refreshButton_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(refreshedKey_ == "codex:5h", "Card refresh dispatches the current provider key.");
             presenter_.Close();

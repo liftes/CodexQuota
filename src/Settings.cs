@@ -38,6 +38,7 @@ namespace CodexQuota
         public int TokenExpansionLevel { get; set; }
         public double HoverTitleFontSize { get; set; }
         public double HoverValueFontSize { get; set; }
+        public double HoverHeatmapFontSize { get; set; }
         public double HoverDetailFontSize { get; set; }
         public double HoverContentWidth { get; set; }
         public string DisplayProviders { get; set; }
@@ -69,7 +70,7 @@ namespace CodexQuota
             TrackColor = "#FF9398A1"; TrackOpacity = 0.25; CenterDisplay = "Label";
             ThemeMode = "System"; ShowResetRing = true; ResetRingPlacement = "Outer";
             ResetColor = "#FF78A6CD"; AdaptivePolling = true; HideFullscreen = true; DisplayMode = "Taskbar";
-            TokenTimeZoneId="China Standard Time"; ShowTokenUsage=true; ShowCardRing=true; HoverTitleFontSize = 16; HoverValueFontSize = 34; HoverDetailFontSize = 13; HoverContentWidth = 460;
+            TokenTimeZoneId="China Standard Time"; ShowTokenUsage=true; ShowCardRing=true; HoverTitleFontSize = 17; HoverHeatmapFontSize = 11; HoverValueFontSize = 34; HoverDetailFontSize = 13; HoverContentWidth = 460;
             DisplayProviders = "Codex";
             ShowCodex = true; ShowAntigravity = false; ShowGemini = false;
             CodexFiveHourMode = "Auto"; AntigravityFiveHourMode = "Auto"; GeminiFiveHourMode = "Auto";
@@ -136,7 +137,7 @@ namespace CodexQuota
                 catch { rawVersion_ = 0; }
             }
 
-            if(rawVersion_<10 && settings_.HoverTitleFontSize==12 && settings_.HoverValueFontSize==22 && settings_.HoverDetailFontSize==13 && settings_.HoverContentWidth==300){settings_.HoverTitleFontSize=16;settings_.HoverValueFontSize=34;settings_.HoverContentWidth=460;}
+            if(rawVersion_<10 && settings_.HoverTitleFontSize==12 && settings_.HoverValueFontSize==22 && settings_.HoverDetailFontSize==13 && settings_.HoverContentWidth==300){settings_.HoverTitleFontSize=17;settings_.HoverValueFontSize=34;settings_.HoverContentWidth=460;}
             if (rawVersion_ == 10 && raw_ != null && raw_.ContainsKey("HoverContentWidth"))
                 settings_.HoverContentWidth = Math.Round(settings_.HoverContentWidth * 1.2 / 10) * 10;
             if (rawVersion_ < 9)
@@ -177,6 +178,12 @@ namespace CodexQuota
                     settings_.AntigravityWeeklyColor = settings_.GeminiWeeklyColor;
             }
 
+            if (raw_ != null && !raw_.ContainsKey("HoverHeatmapFontSize"))
+            {
+                settings_.HoverHeatmapFontSize = Math.Max(8, Math.Min(11, settings_.HoverDetailFontSize - 2));
+                if (settings_.HoverTitleFontSize == 16 && settings_.HoverValueFontSize == 34 && settings_.HoverDetailFontSize == 13)
+                    settings_.HoverTitleFontSize = 17;
+            }
             settings_.Normalize();
             return settings_;
         }
@@ -225,7 +232,7 @@ namespace CodexQuota
             ResetColor = NormalizeColor(ResetColor, "#FF78A6CD");
             HoverAppearance hover_ = GetHoverAppearance();
             HoverTitleFontSize = hover_.TitleFontSize; HoverValueFontSize = hover_.ValueFontSize;
-            HoverDetailFontSize = hover_.DetailFontSize; HoverContentWidth = hover_.ContentWidth; TokenExpansionLevel = hover_.TokenExpansionLevel;
+            HoverHeatmapFontSize = hover_.HeatmapFontSize; HoverDetailFontSize = hover_.DetailFontSize; HoverContentWidth = hover_.ContentWidth; TokenExpansionLevel = hover_.TokenExpansionLevel;
         }
         public static string NormalizeFiveHourMode(string value, string fallback)
         {
@@ -234,7 +241,7 @@ namespace CodexQuota
         }
         public HoverAppearance GetHoverAppearance()
         {
-            HoverAppearance appearance_ = new HoverAppearance { ShowTokenUsage=ShowTokenUsage, ShowCardRing=ShowCardRing, TokenExpansionLevel=TokenExpansionLevel, TitleFontSize = HoverTitleFontSize, ValueFontSize = HoverValueFontSize, DetailFontSize = HoverDetailFontSize, ContentWidth = HoverContentWidth };
+            HoverAppearance appearance_ = new HoverAppearance { ShowTokenUsage=ShowTokenUsage, ShowCardRing=ShowCardRing, TokenExpansionLevel=TokenExpansionLevel, TitleFontSize = HoverTitleFontSize, ValueFontSize = HoverValueFontSize, HeatmapFontSize = HoverHeatmapFontSize, DetailFontSize = HoverDetailFontSize, ContentWidth = HoverContentWidth };
             appearance_.Normalize(); return appearance_;
         }
         public static string NormalizeColor(string value, string fallback)
