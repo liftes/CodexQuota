@@ -53,7 +53,7 @@ namespace CodexQuota
             if (showUsage)
             {
                 Line();
-                Grid token_ = new Grid { Name="TokenTodayRow", Margin=new Thickness(0,3,0,3) };
+                Grid token_ = new Grid { Name="TokenTodayRow", Margin=new Thickness(0,3,0,0) };
                 token_.ColumnDefinitions.Add(new ColumnDefinition());
                 token_.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
                 token_.Children.Add(Text("Token 用量（今日）",appearance.DetailFontSize,false));
@@ -61,7 +61,7 @@ namespace CodexQuota
                 Children.Add(token_);
                 history=new StackPanel{Visibility=expansionLevel==0?Visibility.Collapsed:Visibility.Visible,Margin=new Thickness(0,14,0,0)};Children.Add(history);
             }
-            Line(12,4);
+            Line(9,4);
             Grid footer_ = new Grid { Name="QuotaCardFooter" };
             footer_.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
             footer_.ColumnDefinitions.Add(new ColumnDefinition());
@@ -105,7 +105,7 @@ namespace CodexQuota
             toggle.ToolTip="当前："+current_+"；切换至："+next_;
             System.Windows.Automation.AutomationProperties.SetName(toggle,"切换 Token 详情："+current_+" → "+next_);
         }
-        private void Line(double top=17,double bottom=15){var line_=new Border{Height=1,Opacity=.65,Margin=new Thickness(0,top,0,bottom)};line_.SetResourceReference(Border.BackgroundProperty,"QuotaTooltipBorder");Children.Add(line_);}
+        private void Line(double top=13,double bottom=15){var line_=new Border{Height=1,Opacity=.65,Margin=new Thickness(0,top,0,bottom)};line_.SetResourceReference(Border.BackgroundProperty,"QuotaTooltipBorder");Children.Add(line_);}
         private static void Put(Grid grid,TextBlock block,int row,int col){block.Margin=new Thickness(col==0?0:6,row==0?0:5,col==0?6:0,0);block.TextAlignment=col==0?TextAlignment.Left:TextAlignment.Right;Grid.SetRow(block,row);Grid.SetColumn(block,col);grid.Children.Add(block);}
         private void FitDate()
         {
