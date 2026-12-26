@@ -30,6 +30,10 @@ internal static class SchedulerTests
         try
         {
             DateTimeOffset now_ = new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
+            Check(QuotaPollScheduler.WakeDelay(now_, now_.AddSeconds(30), now_.AddSeconds(12)) == TimeSpan.FromSeconds(12), "Nearest independent provider deadline wins.");
+            Check(QuotaPollScheduler.WakeDelay(now_, now_.AddMinutes(5)) == TimeSpan.FromMinutes(1), "Long waits periodically recheck the system clock.");
+            Check(QuotaPollScheduler.WakeDelay(now_, now_.AddSeconds(-1)) == TimeSpan.FromMilliseconds(50), "Overdue work is scheduled promptly without a zero interval.");
+            Check(QuotaPollScheduler.WakeDelay(now_, now_.AddMilliseconds(10)) == TimeSpan.FromMilliseconds(50), "Near deadlines have a bounded wake interval.");
             QuotaPollScheduler adaptive_ = new QuotaPollScheduler(60, true, now_);
             Check(adaptive_.IsDue(now_) && !adaptive_.IsDue(now_.AddTicks(-1)), "New scheduler is due immediately at the requested time.");
             Check(adaptive_.BaseSeconds == 60 && adaptive_.Adaptive, "Requested base interval and adaptive mode are retained.");

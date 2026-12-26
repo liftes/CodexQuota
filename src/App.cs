@@ -21,8 +21,8 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("CodexQuota")]
 [assembly: AssemblyDescription("Local Codex and Gemini quota rings for Windows 11")]
-[assembly: AssemblyVersion("0.8.1.0")]
-[assembly: AssemblyFileVersion("0.8.1.0")]
+[assembly: AssemblyVersion("0.8.2.0")]
+[assembly: AssemblyFileVersion("0.8.2.0")]
 
 namespace CodexQuota
 {
@@ -113,6 +113,7 @@ namespace CodexQuota
         private DateTime retryAttachmentAt;
         private string attachmentError;
         private DispatcherTimer refreshTimer;
+        private DispatcherTimer activityTimer;
         private DispatcherTimer clockTimer;
         private DispatcherTimer positionDebounce;
         private DispatcherTimer recoveryTimer;
@@ -270,22 +271,25 @@ namespace CodexQuota
             shellWatcher.Changed += OnShellChanged;
             TaskbarAnchor.LayoutChanged += OnAnchorLayoutChanged;
             shellWatcher.Start();
-            refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            refreshTimer = new DispatcherTimer();
             refreshTimer.Tick += async delegate
             {
-                ObserveActivity();
-                DateTimeOffset now_ = DateTimeOffset.UtcNow;
-                if (IsCodexEnabled() && codexState.Scheduler.IsDue(now_)) await RefreshProviderAsync(codexState);
-                if (IsAntigravityEnabled() && antigravityState.Scheduler.IsDue(now_)) await RefreshProviderAsync(antigravityState);
-                if (IsGeminiEnabled() && geminiState.Scheduler.IsDue(now_)) await RefreshProviderAsync(geminiState);
+                refreshTimer.Stop();
+                await RefreshDueProvidersAsync();
             };
-            refreshTimer.Start();
-            clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            activityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            activityTimer.Tick += delegate { ObserveActivity(); };
+            activityTimer.Start();
+            clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
             clockTimer.Tick += delegate { TickLocalUi(); };
             clockTimer.Start();
             // Placement checks never query CLI or wait for quota updates.
             recoveryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-            recoveryTimer.Tick += delegate { shellWatcher.RefreshTaskbar(); RequestPositionUpdate(false); };
+            recoveryTimer.Tick += delegate
+            {
+                shellWatcher.RefreshTaskbar();
+                if (settings.PositionMode != "Tray") RequestPositionUpdate(false);
+            };
             recoveryTimer.Start();
             if (diagnosticsPath != null)
             {
@@ -296,6 +300,7 @@ namespace CodexQuota
             }
             await RepositionAsync();
             await RefreshAsync();
+            ScheduleQuotaWake();
         }
 
         private void CreateOverlay()
@@ -364,6 +369,7 @@ namespace CodexQuota
         {
             if (isClosing || (DateTimeOffset.UtcNow - lastActivityCheck).TotalSeconds < 5) return;
             lastActivityCheck = DateTimeOffset.UtcNow;
+            bool changed_ = false;
             try
             {
                 uint processId_;
@@ -374,16 +380,27 @@ namespace CodexQuota
                     if (name_ == "codex" || name_ == "code" || name_ == "windowsterminal")
                     {
                         DateTimeOffset now_ = DateTimeOffset.UtcNow;
-                        if (IsCodexEnabled() && codexState != null) codexState.Scheduler.MarkActivity(now_);
+                        if (IsCodexEnabled() && codexState != null)
+                        {
+                            DateTimeOffset before_ = codexState.Scheduler.NextDueAt;
+                            codexState.Scheduler.MarkActivity(now_);
+                            changed_ |= before_ != codexState.Scheduler.NextDueAt;
+                        }
                     }
                     if (name_ == "agy" || name_ == "antigravity" || name_ == "code" || name_ == "windowsterminal")
                     {
                         DateTimeOffset now_ = DateTimeOffset.UtcNow;
-                        if (IsAntigravityEnabled() && antigravityState != null) antigravityState.Scheduler.MarkActivity(now_);
+                        if (IsAntigravityEnabled() && antigravityState != null)
+                        {
+                            DateTimeOffset before_ = antigravityState.Scheduler.NextDueAt;
+                            antigravityState.Scheduler.MarkActivity(now_);
+                            changed_ |= before_ != antigravityState.Scheduler.NextDueAt;
+                        }
                     }
                 }
             }
             catch { }
+            if (changed_) ScheduleQuotaWake();
         }
 
         private void RequestPositionUpdate(bool raise)
@@ -793,6 +810,32 @@ namespace CodexQuota
             row_.Children.Add(name_); row_.Children.Add(colorButton_); panel.Children.Add(row_);
         }
 
+        private void ScheduleQuotaWake()
+        {
+            if (refreshTimer == null || isClosing) return;
+            refreshTimer.Stop();
+            List<DateTimeOffset> deadlines_ = new List<DateTimeOffset>();
+            foreach (ProviderState state_ in new[] { codexState, antigravityState, geminiState })
+                if (state_ != null && IsProviderEnabled(state_) && !state_.IsRefreshing)
+                    deadlines_.Add(state_.Scheduler.NextDueAt);
+            if (deadlines_.Count == 0) return;
+            refreshTimer.Interval = QuotaPollScheduler.WakeDelay(DateTimeOffset.UtcNow, deadlines_.ToArray());
+            refreshTimer.Start();
+        }
+
+        private async Task RefreshDueProvidersAsync()
+        {
+            if (isClosing) return;
+            DateTimeOffset now_ = DateTimeOffset.UtcNow;
+            List<Task> tasks_ = new List<Task>();
+            foreach (ProviderState state_ in new[] { codexState, antigravityState, geminiState })
+                if (state_ != null && IsProviderEnabled(state_) && !state_.IsRefreshing && state_.Scheduler.IsDue(now_))
+                    tasks_.Add(RefreshProviderAsync(state_));
+            // Slow providers must not block scheduling of the other sources.
+            ScheduleQuotaWake();
+            if (tasks_.Count > 0) await Task.WhenAll(tasks_.ToArray());
+        }
+
         private async Task RefreshAsync()
         {
             EnsureProviderStates();
@@ -800,6 +843,7 @@ namespace CodexQuota
             if (IsCodexEnabled()) tasks_.Add(RefreshProviderAsync(codexState));
             if (IsAntigravityEnabled()) tasks_.Add(RefreshProviderAsync(antigravityState));
             if (IsGeminiEnabled()) tasks_.Add(RefreshProviderAsync(geminiState));
+            ScheduleQuotaWake();
             if (tasks_.Count > 0) await Task.WhenAll(tasks_.ToArray());
         }
 
@@ -881,6 +925,7 @@ namespace CodexQuota
                 state.IsRefreshing = false;
                 if (!IsProviderEnabled(state)) ReleaseProviderClient(state);
                 UpdateCombinedStatus();
+                ScheduleQuotaWake();
                 if (!isClosing) { PaintRings(); UpdateDetailText(); RequestPositionUpdate(false); }
             }
         }
@@ -920,6 +965,7 @@ namespace CodexQuota
             if (taskbarHost == null) return;
             if (hoverPresenter != null) hoverPresenter.Close();
             nativeHoverIndex = -1;
+            UpdateClockCadence();
             taskbarHost.Dispose(); taskbarHost = null;
             hostWidth = hostHeight = 0;
             frameSurface = null; frameRow = null; frameBitmap = null; lastClockKey = null;
@@ -932,14 +978,22 @@ namespace CodexQuota
 
         private void BeginRingHover(int index, RingControl source)
         {
-            if (contextMenuOpen) { nativeHoverIndex = -1; if (hoverPresenter != null) hoverPresenter.Close(); return; }
+            if (contextMenuOpen) { nativeHoverIndex = -1; UpdateClockCadence(); if (hoverPresenter != null) hoverPresenter.Close(); return; }
             nativeHoverIndex = index;
+            UpdateClockCadence();
             if (hoverPresenter == null) return;
             if (index < 0 || index >= activeSlots.Count) { hoverPresenter.Close(); return; }
             RingSlot slot_ = activeSlots[index];
             double scale_ = ConfigureHoverAnchor(index, source);
             System.Drawing.Point cursor_ = Forms.Cursor.Position;
             hoverPresenter.ShowAfterDelay(slot_.Key, slot_.Title, slot_.Quota, slot_.IsStale, cursor_.X, cursor_.Y, scale_);
+        }
+
+        private void UpdateClockCadence()
+        {
+            if (clockTimer == null || isClosing) return;
+            TimeSpan interval_ = TimeSpan.FromSeconds(nativeHoverIndex >= 0 || (details != null && details.IsVisible) ? 1 : 5);
+            if (clockTimer.Interval != interval_) clockTimer.Interval = interval_;
         }
 
         private double ConfigureHoverAnchor(int index, RingControl source)
@@ -1093,7 +1147,7 @@ namespace CodexQuota
         {
             if (isClosing) return;
             if (isLocating) { pendingPosition = true; return; }
-            if (settings.PositionMode == "Tray") { overlay.Hide(); ReleaseTaskbarHost(); anchorStatus = "仅托盘显示"; return; }
+            if (settings.PositionMode == "Tray") { overlay.Hide(); ReleaseTaskbarHost(); anchorStatus = "仅托盘显示"; if (recoveryTimer != null) recoveryTimer.Interval = TimeSpan.FromSeconds(2); return; }
             isLocating = true;
             double width_ = overlay.Width;
             string mode_ = settings.PositionMode;
@@ -1108,8 +1162,10 @@ namespace CodexQuota
                 AnchorResult anchor_ = await Task.Run(() => TaskbarAnchor.Locate(width_, 36, ringSize_, mode_, offsetX_, offsetY_, hideFullscreen_, ringGap_, ringCount_));
                 if (isClosing || settings.PositionMode == "Tray") return;
                 ApplyAnchor(anchor_, NativeMethods.FindWindow("Shell_TrayWnd", null));
+                if (recoveryTimer != null)
+                    recoveryTimer.Interval = TimeSpan.FromMilliseconds(anchor_.IsReliable && !anchor_.IsHidden && taskbarHost != null && taskbarHost.IsAlive ? 2000 : 500);
             }
-            catch { anchorStatus = "正在重试定位，保留原位置"; }
+            catch { anchorStatus = "正在重试定位，保留原位置"; if (recoveryTimer != null) recoveryTimer.Interval = TimeSpan.FromMilliseconds(500); }
             finally { isLocating = false; if (pendingPosition) { pendingPosition = false; RequestPositionUpdate(false); } }
         }
 
@@ -1232,11 +1288,11 @@ namespace CodexQuota
         {
             EnsureProviderStates();
             OnNativeHoverChanged(-1);
-            if (details != null) { details.Show(); details.Activate(); UpdateDetailText(); return; }
+            if (details != null) { details.Show(); details.Activate(); UpdateDetailText(); UpdateClockCadence(); return; }
             UiTheme.Apply(settings.ThemeMode); isLight = UiTheme.IsLight;
             double availableWidth_ = Math.Max(280, SystemParameters.WorkArea.Width - 32);
             double availableHeight_ = Math.Max(160, SystemParameters.WorkArea.Height - 60);
-            details = new Window { Title = "CodexQuota v0.8.1 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
+            details = new Window { Title = "CodexQuota v0.8.2 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
                 MinWidth = Math.Min(390, availableWidth_), MaxWidth = availableWidth_, MinHeight = Math.Min(420, availableHeight_), MaxHeight = availableHeight_,
                 ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 ShowInTaskbar = false, ShowActivated = !isRendering, Opacity = isRendering ? 0 : 1, Topmost = true, Background = new SolidColorBrush(isLight ? Color.FromRgb(246, 246, 246) : Color.FromRgb(35, 35, 35)),
@@ -1312,6 +1368,7 @@ namespace CodexQuota
                 settings.ShowGemini = showGemini_.IsChecked == true;
                 settings.Normalize();
                 ReleaseDisabledProviders();
+                ScheduleQuotaWake();
                 SaveSettings();
                 PaintRings();
                 await RepositionAsync();
@@ -1541,8 +1598,10 @@ namespace CodexQuota
                 providerOverviewPanel = null;
                 fiveHourPreview = weeklyPreview = antigravityFiveHourPreview = antigravityWeeklyPreview = geminiFiveHourPreview = geminiWeeklyPreview = null;
                 previewRingsPanel = null;
+                UpdateClockCadence();
             };
             PaintAppearancePreview(); UpdateDetailText(); details.Show();
+            UpdateClockCadence();
         }
 
         private void ApplyHoverDesign()
@@ -1821,6 +1880,7 @@ namespace CodexQuota
             codexState.Scheduler.Configure(settings.RefreshSeconds, settings.AdaptivePolling, now_);
             antigravityState.Scheduler.Configure(settings.RefreshSeconds, settings.AdaptivePolling, now_);
             geminiState.Scheduler.Configure(Math.Max(120, settings.RefreshSeconds), settings.AdaptivePolling, now_);
+            ScheduleQuotaWake();
             UpdateDetailText();
         }
 
@@ -1883,6 +1943,7 @@ namespace CodexQuota
             isClosing = true;
             if (diagnosticsTimer != null) { diagnosticsTimer.Stop(); SampleDiagnostics(); }
             if (refreshTimer != null) refreshTimer.Stop();
+            if (activityTimer != null) activityTimer.Stop();
             if (clockTimer != null) clockTimer.Stop();
             if (recoveryTimer != null) recoveryTimer.Stop();
             if (positionDebounce != null) positionDebounce.Stop();
@@ -1925,7 +1986,7 @@ namespace CodexQuota
         private static void RenderPreview(string outputPath)
         {
             StackPanel panel_ = new StackPanel { Width = 340, Background = new SolidColorBrush(Color.FromRgb(35, 35, 35)), Margin = new Thickness(0) };
-            TextBlock title_ = new TextBlock { Text = "CodexQuota · v0.8.1", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
+            TextBlock title_ = new TextBlock { Text = "CodexQuota · v0.8.2", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
             panel_.Children.Add(title_);
             panel_.Children.Add(new TextBlock { Text = "界面验证 · 以下为示例数据", Foreground = Brushes.DarkGray, FontSize = 12, Margin = new Thickness(20, 0, 20, 16) });
             foreach (string mode_ in new[] { "Label", "Percent", "ResetPercent", "None" })

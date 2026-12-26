@@ -23,6 +23,15 @@ namespace CodexQuota
             NextDueAt = LastSuccessAt.HasValue ? LastSuccessAt.Value.AddSeconds(BaseSeconds) : now;
         }
         public bool IsDue(DateTimeOffset now) { return now >= NextDueAt; }
+        // A single deadline-driven dispatcher wake can service independent providers.
+        // Recheck at least once per minute to tolerate system clock changes or resume.
+        public static TimeSpan WakeDelay(DateTimeOffset now, params DateTimeOffset[] deadlines)
+        {
+            double milliseconds_ = 60000;
+            foreach (DateTimeOffset deadline_ in deadlines)
+                milliseconds_ = Math.Min(milliseconds_, (deadline_ - now).TotalMilliseconds);
+            return TimeSpan.FromMilliseconds(Math.Max(50, milliseconds_));
+        }
         public void RecordSuccess(QuotaSnapshot snapshot, DateTimeOffset now)
         {
             bool changed_ = lastSnapshot == null || !SameWindow(lastSnapshot.FiveHour,snapshot.FiveHour) || !SameWindow(lastSnapshot.Weekly,snapshot.Weekly);
