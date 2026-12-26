@@ -25,6 +25,12 @@ internal static class AppearanceTests
             Check(migrated_.OffsetX == -70 && migrated_.OffsetY == 2, "Existing working offsets survive v0.1 migration.");
             Check(migrated_.FiveHourMode == "Hide" && migrated_.PositionMode == "StartLeft" && migrated_.RefreshSeconds == 120, "Existing behavior survives migration.");
             Check(migrated_.RingSize == 20 && migrated_.TrackOpacity == 0.25 && migrated_.SettingsVersion == 9 && migrated_.DisplayProviders == "Codex" && migrated_.ProviderGroupGap == 8, "Missing appearance fields receive current defaults.");
+            Check(migrated_.PowerMode == "Auto" && migrated_.GeminiBackgroundPolling, "Existing settings retain background monitoring and automatic power selection.");
+            Check(!UserSettings.Parse("{\"GeminiBackgroundPolling\":false}").GeminiBackgroundPolling, "Explicit manual-only mode remains available.");
+            Check(UserSettings.Parse("{\"PowerMode\":\"invalid\"}").PowerMode == "Auto", "Invalid power modes normalize to Auto.");
+            Check(migrated_.GeminiPerformanceMinutes == 5 && migrated_.GeminiBalancedMinutes == 10 && migrated_.GeminiSaverMinutes == 15, "Default profile-specific Gemini intervals are preserved.");
+            Check(UserSettings.Parse("{\"PowerMode\":\"Performance\",\"GeminiPerformanceMinutes\":1,\"GeminiSaverMinutes\":1}").GeminiPerformanceMinutes == 5, "Performance interval has a minimum five-minute floor.");
+            Check(UserSettings.Parse("{\"GeminiSaverMinutes\":1}").GeminiSaverMinutes == 10, "Saver interval has a minimum ten-minute floor.");
             Check(migrated_.ShowCodex && !migrated_.ShowAntigravity && !migrated_.ShowGemini && migrated_.CodexFiveHourMode == "Hide" && migrated_.AntigravityFiveHourMode == "Hide" && migrated_.GeminiFiveHourMode == "Hide", "Legacy FiveHourMode migrates to all three providers.");
             UserSettings perProvider_ = UserSettings.Parse("{\"SettingsVersion\":9,\"ShowCodex\":true,\"ShowAntigravity\":true,\"ShowGemini\":true,\"CodexFiveHourMode\":\"Show\",\"AntigravityFiveHourMode\":\"Hide\",\"GeminiFiveHourMode\":\"Auto\"}");
             Check(perProvider_.ShowCodex && perProvider_.ShowAntigravity && perProvider_.ShowGemini && perProvider_.CodexFiveHourMode == "Show" && perProvider_.AntigravityFiveHourMode == "Hide" && perProvider_.GeminiFiveHourMode == "Auto", "Independent provider toggles and 5h modes persist.");

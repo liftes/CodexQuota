@@ -21,8 +21,8 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("CodexQuota")]
 [assembly: AssemblyDescription("Local Codex and Gemini quota rings for Windows 11")]
-[assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.8.2.0")]
+[assembly: AssemblyVersion("0.9.0.0")]
+[assembly: AssemblyFileVersion("0.9.0.0")]
 
 namespace CodexQuota
 {
@@ -39,6 +39,8 @@ namespace CodexQuota
             public string Status;
             public bool LastRefreshFailed;
             public bool IsRefreshing;
+            public bool LoginRequired;
+            public DateTimeOffset LastAttemptAt;
         }
 
         private sealed class RingSlot
@@ -114,6 +116,10 @@ namespace CodexQuota
         private string attachmentError;
         private DispatcherTimer refreshTimer;
         private DispatcherTimer activityTimer;
+        private bool saverActive;
+        private bool performanceActive;
+        private bool networkUnavailable;
+        private TextBlock powerStatusText;
         private DispatcherTimer clockTimer;
         private DispatcherTimer positionDebounce;
         private DispatcherTimer recoveryTimer;
@@ -264,6 +270,10 @@ namespace CodexQuota
             UiTheme.Apply(settings.ThemeMode); isLight = UiTheme.IsLight;
             taskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
             EnsureProviderStates();
+            networkUnavailable = !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
+            ApplyPowerPolicy();
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
             positionDebounce = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
             positionDebounce.Tick += async delegate { positionDebounce.Stop(); await RepositionAsync(); };
             CreateOverlay(); CreateTray();
@@ -277,10 +287,10 @@ namespace CodexQuota
                 refreshTimer.Stop();
                 await RefreshDueProvidersAsync();
             };
-            activityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            activityTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(saverActive ? 15 : 5) };
             activityTimer.Tick += delegate { ObserveActivity(); };
             activityTimer.Start();
-            clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(saverActive ? 15 : 5) };
             clockTimer.Tick += delegate { TickLocalUi(); };
             clockTimer.Start();
             // Placement checks never query CLI or wait for quota updates.
@@ -299,8 +309,68 @@ namespace CodexQuota
                 if (diagnosticsPath != null) diagnosticsTimer.Start();
             }
             await RepositionAsync();
-            await RefreshAsync();
+            await RefreshDueProvidersAsync();
             ScheduleQuotaWake();
+        }
+
+        private bool ReadOnBattery()
+        {
+            bool battery_ = false;
+            try { battery_ = Forms.SystemInformation.PowerStatus.PowerLineStatus == Forms.PowerLineStatus.Offline; } catch { }
+            return battery_;
+        }
+
+        private int GeminiIntervalSeconds()
+        {
+            return 60 * (saverActive ? settings.GeminiSaverMinutes : performanceActive ? settings.GeminiPerformanceMinutes : settings.GeminiBalancedMinutes);
+        }
+
+        private string PowerStatusLabel()
+        {
+            return saverActive ? "当前策略：节能" : performanceActive ? "当前策略：性能" : "当前策略：均衡";
+        }
+
+        private void ApplyPowerPolicy()
+        {
+            bool battery_ = ReadOnBattery();
+            saverActive = QuotaPollScheduler.ResolveSaver(settings.PowerMode, battery_);
+            performanceActive = QuotaPollScheduler.ResolvePerformance(settings.PowerMode, battery_);
+            DateTimeOffset now_ = DateTimeOffset.UtcNow;
+            int base_ = saverActive ? Math.Max(180, settings.RefreshSeconds * 2) : performanceActive ? settings.RefreshSeconds : Math.Max(60, settings.RefreshSeconds);
+            int maximum_ = saverActive ? 900 : performanceActive ? Math.Max(180, base_) : 300;
+            codexState.Scheduler.ApplyPolicy(base_, settings.AdaptivePolling, maximum_, !saverActive, 0, now_);
+            antigravityState.Scheduler.ApplyPolicy(base_, settings.AdaptivePolling, maximum_, !saverActive, 0, now_);
+            geminiState.Scheduler.ApplyPolicy(GeminiIntervalSeconds(), true, 3600, false, 900, now_);
+            if (activityTimer != null) activityTimer.Interval = TimeSpan.FromSeconds(saverActive ? 15 : 5);
+            UpdateClockCadence();
+            if (powerStatusText != null) powerStatusText.Text = PowerStatusLabel();
+            ScheduleQuotaWake();
+        }
+
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs eventArgs)
+        {
+            if (isClosing) return;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (isClosing) return;
+                ApplyPowerPolicy();
+                RequestPositionUpdate(true);
+            }));
+        }
+
+        private void OnNetworkAvailabilityChanged(object sender, System.Net.NetworkInformation.NetworkAvailabilityEventArgs eventArgs)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (isClosing) return;
+                networkUnavailable = !System.Net.NetworkInformation.NetworkInterface.GetIsNetworkAvailable();
+                if (networkUnavailable)
+                {
+                    foreach (ProviderState state_ in new[] { codexState, antigravityState, geminiState })
+                        if (state_ != null && IsProviderEnabled(state_)) state_.LastRefreshFailed = true;
+                }
+                PaintRings(); UpdateDetailText(); ScheduleQuotaWake();
+            }));
         }
 
         private void CreateOverlay()
@@ -492,8 +562,10 @@ namespace CodexQuota
 
         private bool IsProviderStale(ProviderState state)
         {
-            if (state == null || state.Snapshot == null) return false;
-            return state.LastRefreshFailed || (state.Scheduler == null
+            if (state == null) return false;
+            if (networkUnavailable || state.LastRefreshFailed || state.LoginRequired) return true;
+            if (state.Snapshot == null || (state.Id == "gemini" && !settings.GeminiBackgroundPolling)) return false;
+            return (state.Scheduler == null
                 ? (DateTimeOffset.UtcNow - state.Snapshot.UpdatedAt).TotalSeconds > settings.RefreshSeconds * 2 + 15
                 : DateTimeOffset.UtcNow > state.Scheduler.NextDueAt.AddSeconds(Math.Max(15, settings.RefreshSeconds)));
         }
@@ -814,22 +886,40 @@ namespace CodexQuota
         {
             if (refreshTimer == null || isClosing) return;
             refreshTimer.Stop();
+            if (networkUnavailable) return;
             List<DateTimeOffset> deadlines_ = new List<DateTimeOffset>();
             foreach (ProviderState state_ in new[] { codexState, antigravityState, geminiState })
-                if (state_ != null && IsProviderEnabled(state_) && !state_.IsRefreshing)
-                    deadlines_.Add(state_.Scheduler.NextDueAt);
+                if (CanAutoRefresh(state_))
+                    deadlines_.Add(GetAutomaticDeadline(state_));
             if (deadlines_.Count == 0) return;
             refreshTimer.Interval = QuotaPollScheduler.WakeDelay(DateTimeOffset.UtcNow, deadlines_.ToArray());
             refreshTimer.Start();
         }
 
+        private bool CanAutoRefresh(ProviderState state)
+        {
+            return state != null && IsProviderEnabled(state) && !state.IsRefreshing && !state.LoginRequired
+                && (state.Id != "gemini" || settings.GeminiBackgroundPolling);
+        }
+
+        private DateTimeOffset GetAutomaticDeadline(ProviderState state)
+        {
+            DateTimeOffset due_ = state.Scheduler.NextDueAt;
+            if (state.Id == "gemini" && state.LastAttemptAt != default(DateTimeOffset))
+            {
+                DateTimeOffset earliest_ = state.LastAttemptAt.AddSeconds(GeminiIntervalSeconds());
+                if (earliest_ > due_) due_ = earliest_;
+            }
+            return due_;
+        }
+
         private async Task RefreshDueProvidersAsync()
         {
-            if (isClosing) return;
+            if (isClosing || networkUnavailable) return;
             DateTimeOffset now_ = DateTimeOffset.UtcNow;
             List<Task> tasks_ = new List<Task>();
             foreach (ProviderState state_ in new[] { codexState, antigravityState, geminiState })
-                if (state_ != null && IsProviderEnabled(state_) && !state_.IsRefreshing && state_.Scheduler.IsDue(now_))
+                if (CanAutoRefresh(state_) && GetAutomaticDeadline(state_) <= now_)
                     tasks_.Add(RefreshProviderAsync(state_));
             // Slow providers must not block scheduling of the other sources.
             ScheduleQuotaWake();
@@ -849,7 +939,11 @@ namespace CodexQuota
 
         private async Task RefreshProviderAsync(ProviderState state)
         {
-            if (state == null || state.IsRefreshing || isClosing || !IsProviderEnabled(state)) return;
+            if (state == null || state.IsRefreshing || isClosing || networkUnavailable || !IsProviderEnabled(state)) return;
+            // Manual refresh is permitted, but repeated Gemini clicks cannot create a burst of page loads.
+            if (state.Id == "gemini" && state.LastAttemptAt != default(DateTimeOffset) &&
+                (DateTimeOffset.UtcNow - state.LastAttemptAt).TotalSeconds < 60) return;
+            state.LastAttemptAt = DateTimeOffset.UtcNow;
             state.IsRefreshing = true;
             state.Status = "正在刷新 " + state.DisplayName + "…";
             UpdateCombinedStatus();
@@ -882,7 +976,8 @@ namespace CodexQuota
                 if (isClosing || !IsProviderEnabled(state)) return;
                 state.Snapshot = result_;
                 if (state.Id == "codex") snapshot = result_;
-                state.LastRefreshFailed = false;
+                state.LastRefreshFailed = networkUnavailable;
+                state.LoginRequired = false;
                 if (state.Scheduler != null) state.Scheduler.RecordSuccess(result_, DateTimeOffset.UtcNow);
                 state.Status = result_.FiveHour == null && result_.Weekly == null
                     ? state.DisplayName + " 未返回可识别的额度窗口。"
@@ -891,6 +986,7 @@ namespace CodexQuota
             catch (GeminiLoginRequiredException)
             {
                 state.LastRefreshFailed = true;
+                state.LoginRequired = true;
                 if (state.Scheduler != null) state.Scheduler.RecordFailure(DateTimeOffset.UtcNow);
                 state.Status = "Gemini 网页端尚未登录或已过期，请在设置中点击“登录 Gemini 账号…”。";
             }
@@ -992,7 +1088,7 @@ namespace CodexQuota
         private void UpdateClockCadence()
         {
             if (clockTimer == null || isClosing) return;
-            TimeSpan interval_ = TimeSpan.FromSeconds(nativeHoverIndex >= 0 || (details != null && details.IsVisible) ? 1 : 5);
+            TimeSpan interval_ = TimeSpan.FromSeconds(nativeHoverIndex >= 0 || (details != null && details.IsVisible) ? 1 : saverActive ? 15 : 5);
             if (clockTimer.Interval != interval_) clockTimer.Interval = interval_;
         }
 
@@ -1163,7 +1259,7 @@ namespace CodexQuota
                 if (isClosing || settings.PositionMode == "Tray") return;
                 ApplyAnchor(anchor_, NativeMethods.FindWindow("Shell_TrayWnd", null));
                 if (recoveryTimer != null)
-                    recoveryTimer.Interval = TimeSpan.FromMilliseconds(anchor_.IsReliable && !anchor_.IsHidden && taskbarHost != null && taskbarHost.IsAlive ? 2000 : 500);
+                    recoveryTimer.Interval = TimeSpan.FromMilliseconds(anchor_.IsReliable && !anchor_.IsHidden && taskbarHost != null && taskbarHost.IsAlive ? (saverActive ? 5000 : 2000) : 500);
             }
             catch { anchorStatus = "正在重试定位，保留原位置"; if (recoveryTimer != null) recoveryTimer.Interval = TimeSpan.FromMilliseconds(500); }
             finally { isLocating = false; if (pendingPosition) { pendingPosition = false; RequestPositionUpdate(false); } }
@@ -1292,7 +1388,7 @@ namespace CodexQuota
             UiTheme.Apply(settings.ThemeMode); isLight = UiTheme.IsLight;
             double availableWidth_ = Math.Max(280, SystemParameters.WorkArea.Width - 32);
             double availableHeight_ = Math.Max(160, SystemParameters.WorkArea.Height - 60);
-            details = new Window { Title = "CodexQuota v0.8.2 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
+            details = new Window { Title = "CodexQuota v0.9.0 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
                 MinWidth = Math.Min(390, availableWidth_), MaxWidth = availableWidth_, MinHeight = Math.Min(420, availableHeight_), MaxHeight = availableHeight_,
                 ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 ShowInTaskbar = false, ShowActivated = !isRendering, Opacity = isRendering ? 0 : 1, Topmost = true, Background = new SolidColorBrush(isLight ? Color.FromRgb(246, 246, 246) : Color.FromRgb(35, 35, 35)),
@@ -1373,7 +1469,7 @@ namespace CodexQuota
                 PaintRings();
                 await RepositionAsync();
                 UpdateDetailText();
-                await RefreshAsync();
+                await RefreshDueProvidersAsync();
             };
             showCodex_.Click += providerToggleChanged_;
             showAgy_.Click += providerToggleChanged_;
@@ -1532,6 +1628,17 @@ namespace CodexQuota
             CheckBox adaptive_ = new CheckBox { Content = "自适应额度查询（无变化时降低频率）", IsChecked = settings.AdaptivePolling, Margin = new Thickness(0, 6, 0, 4) };
             adaptive_.Click += delegate { settings.AdaptivePolling = adaptive_.IsChecked == true; ConfigureQuotaPolling(); SaveSettings(); };
             connection_.Children.Add(adaptive_);
+            ComboBox power_ = AddChoice(connection_, "性能策略", new[] { "自动（接电性能 / 电池节能）", "性能", "均衡", "节能" }, settings.PowerMode == "Performance" ? 1 : settings.PowerMode == "Balanced" ? 2 : settings.PowerMode == "Saver" ? 3 : 0);
+            power_.Name = "PowerModeChoice";
+            power_.SelectionChanged += delegate { settings.PowerMode = new[] { "Auto", "Performance", "Balanced", "Saver" }[power_.SelectedIndex]; ApplyPowerPolicy(); SaveSettings(); RequestPositionUpdate(false); };
+            powerStatusText = AddText(connection_, PowerStatusLabel(), 11);
+            CheckBox geminiAuto_ = new CheckBox { Name = "GeminiBackgroundPollingCheck", Content = "允许 Gemini 网页后台定时读取（非官方接口）", IsChecked = settings.GeminiBackgroundPolling, Margin = new Thickness(0, 6, 0, 4) };
+            geminiAuto_.Click += delegate { settings.GeminiBackgroundPolling = geminiAuto_.IsChecked == true; SaveSettings(); ScheduleQuotaWake(); };
+            connection_.Children.Add(geminiAuto_);
+            AddText(connection_, "默认静默读取 Gemini；无变化时自动延长间隔。登录失效暂停自动读取；可关闭后台读取。", 11);
+            AddGeminiIntervalChoice(connection_, "Gemini 性能模式间隔", new[] { 5, 10, 15, 30, 60 }, settings.GeminiPerformanceMinutes, delegate(int minutes_) { settings.GeminiPerformanceMinutes = minutes_; });
+            AddGeminiIntervalChoice(connection_, "Gemini 均衡模式间隔", new[] { 5, 10, 15, 30, 60 }, settings.GeminiBalancedMinutes, delegate(int minutes_) { settings.GeminiBalancedMinutes = minutes_; });
+            AddGeminiIntervalChoice(connection_, "Gemini 节能模式间隔", new[] { 10, 15, 30, 60 }, settings.GeminiSaverMinutes, delegate(int minutes_) { settings.GeminiSaverMinutes = minutes_; });
             CheckBox fullscreen_ = new CheckBox { Content = "真正全屏应用时隐藏圆环", IsChecked = settings.HideFullscreen, Margin = new Thickness(0, 4, 0, 4) };
             fullscreen_.Click += delegate { settings.HideFullscreen = fullscreen_.IsChecked == true; SaveSettings(); RequestPositionUpdate(true); };
             connection_.Children.Add(fullscreen_);
@@ -1595,6 +1702,7 @@ namespace CodexQuota
                 details = null;
                 accountText = fiveHourText = weeklyText = updateText = stateText = anchorText = null;
                 taskbarSampleStatusText = null;
+                powerStatusText = null;
                 providerOverviewPanel = null;
                 fiveHourPreview = weeklyPreview = antigravityFiveHourPreview = antigravityWeeklyPreview = geminiFiveHourPreview = geminiWeeklyPreview = null;
                 previewRingsPanel = null;
@@ -1780,7 +1888,9 @@ namespace CodexQuota
                 fiveLines_.Add("Gemini 五小时额度：" + FormatQuota(gSnap_ == null ? null : gSnap_.FiveHour));
                 weeklyLines_.Add("Gemini 周额度：" + FormatQuota(gSnap_ == null ? null : gSnap_.Weekly));
                 string gUpdate_ = gSnap_ == null ? "尚无成功数据" : "更新 " + gSnap_.UpdatedAt.ToLocalTime().ToString("MM-dd HH:mm:ss") + (IsProviderStale(geminiState) ? "（已过期）" : "");
-                if (geminiState.Scheduler != null) gUpdate_ += " · 下次 " + geminiState.Scheduler.NextDueAt.ToLocalTime().ToString("HH:mm:ss");
+                if (geminiState.LoginRequired) gUpdate_ += " · 需要登录";
+                else if (!settings.GeminiBackgroundPolling) gUpdate_ += " · 仅手动刷新";
+                else if (geminiState.Scheduler != null) gUpdate_ += " · 下次 " + GetAutomaticDeadline(geminiState).ToLocalTime().ToString("HH:mm:ss");
                 updateLines_.Add("Gemini " + gUpdate_);
                 AddProviderOverviewCard("Gemini", gAccount_, gSnap_, geminiState.Status, gUpdate_);
             }
@@ -1873,14 +1983,18 @@ namespace CodexQuota
             }
         }
 
+        private void AddGeminiIntervalChoice(Panel panel, string label, int[] values, int selected, Action<int> apply)
+        {
+            string[] labels_ = Array.ConvertAll(values, delegate(int minutes_) { return minutes_ + " 分钟"; });
+            int index_ = Array.IndexOf(values, selected);
+            ComboBox choice_ = AddChoice(panel, label, labels_, index_ < 0 ? 0 : index_);
+            choice_.SelectionChanged += delegate { apply(values[choice_.SelectedIndex]); ApplyPowerPolicy(); SaveSettings(); UpdateDetailText(); };
+        }
+
         private void ConfigureQuotaPolling()
         {
             EnsureProviderStates();
-            DateTimeOffset now_ = DateTimeOffset.UtcNow;
-            codexState.Scheduler.Configure(settings.RefreshSeconds, settings.AdaptivePolling, now_);
-            antigravityState.Scheduler.Configure(settings.RefreshSeconds, settings.AdaptivePolling, now_);
-            geminiState.Scheduler.Configure(Math.Max(120, settings.RefreshSeconds), settings.AdaptivePolling, now_);
-            ScheduleQuotaWake();
+            ApplyPowerPolicy();
             UpdateDetailText();
         }
 
@@ -1941,6 +2055,8 @@ namespace CodexQuota
         private void Stop(object sender, ExitEventArgs eventArgs)
         {
             isClosing = true;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            System.Net.NetworkInformation.NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
             if (diagnosticsTimer != null) { diagnosticsTimer.Stop(); SampleDiagnostics(); }
             if (refreshTimer != null) refreshTimer.Stop();
             if (activityTimer != null) activityTimer.Stop();
@@ -1986,7 +2102,7 @@ namespace CodexQuota
         private static void RenderPreview(string outputPath)
         {
             StackPanel panel_ = new StackPanel { Width = 340, Background = new SolidColorBrush(Color.FromRgb(35, 35, 35)), Margin = new Thickness(0) };
-            TextBlock title_ = new TextBlock { Text = "CodexQuota · v0.8.2", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
+            TextBlock title_ = new TextBlock { Text = "CodexQuota · v0.9.0", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
             panel_.Children.Add(title_);
             panel_.Children.Add(new TextBlock { Text = "界面验证 · 以下为示例数据", Foreground = Brushes.DarkGray, FontSize = 12, Margin = new Thickness(20, 0, 20, 16) });
             foreach (string mode_ in new[] { "Label", "Percent", "ResetPercent", "None" })

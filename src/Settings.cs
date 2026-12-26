@@ -51,6 +51,11 @@ namespace CodexQuota
         public string GeminiWeeklyColor { get; set; }
         public double ProviderGroupGap { get; set; }
         public bool FollowTaskbarColor { get; set; }
+        public string PowerMode { get; set; }
+        public bool GeminiBackgroundPolling { get; set; }
+        public int GeminiPerformanceMinutes { get; set; }
+        public int GeminiBalancedMinutes { get; set; }
+        public int GeminiSaverMinutes { get; set; }
 
         public UserSettings()
         {
@@ -69,6 +74,9 @@ namespace CodexQuota
             GeminiFiveHourColor = "#FFB9BDC5"; GeminiWeeklyColor = "#FFB9BDC5";
             ProviderGroupGap = 8;
             FollowTaskbarColor = true;
+            PowerMode = "Auto";
+            GeminiBackgroundPolling = true;
+            GeminiPerformanceMinutes = 5; GeminiBalancedMinutes = 10; GeminiSaverMinutes = 15;
         }
         public static string BaseDataDirectory
         {
@@ -174,6 +182,10 @@ namespace CodexQuota
             if (!new[] { "StartLeft", "TrayLeft", "Above", "Tray" }.Contains(PositionMode)) PositionMode = "StartLeft";
             RefreshSeconds = Math.Max(30, Math.Min(300, RefreshSeconds));
             SettingsVersion = 9;
+            if (PowerMode != "Auto" && PowerMode != "Performance" && PowerMode != "Balanced" && PowerMode != "Saver") PowerMode = "Auto";
+            GeminiPerformanceMinutes = Math.Max(5, Math.Min(60, GeminiPerformanceMinutes));
+            GeminiBalancedMinutes = Math.Max(5, Math.Min(60, GeminiBalancedMinutes));
+            GeminiSaverMinutes = Math.Max(10, Math.Min(60, GeminiSaverMinutes));
             if (!new[] { "Codex", "Gemini", "Both" }.Contains(DisplayProviders)) DisplayProviders = "Codex";
             if (!ShowCodex && !ShowAntigravity && !ShowGemini) ShowCodex = true;
             if (ShowCodex && !ShowAntigravity && !ShowGemini) DisplayProviders = "Codex";

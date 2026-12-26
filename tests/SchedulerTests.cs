@@ -30,6 +30,24 @@ internal static class SchedulerTests
         try
         {
             DateTimeOffset now_ = new DateTimeOffset(2026, 10, 15, 12, 0, 0, TimeSpan.Zero);
+            Check(QuotaPollScheduler.ResolveSaver("Auto", true) && !QuotaPollScheduler.ResolveSaver("Auto", false), "Auto follows battery status.");
+            Check(QuotaPollScheduler.ResolveSaver("Saver", false) && !QuotaPollScheduler.ResolveSaver("Balanced", true), "Explicit modes override power source.");
+            Check(QuotaPollScheduler.ResolvePerformance("Auto", false) && !QuotaPollScheduler.ResolvePerformance("Auto", true), "Automatic performance follows AC power.");
+            Check(QuotaPollScheduler.ResolvePerformance("Performance", true) && !QuotaPollScheduler.ResolvePerformance("Balanced", false), "Explicit performance and balanced modes override AC policy.");
+            QuotaPollScheduler energy_ = new QuotaPollScheduler(60, true, now_);
+            energy_.ApplyPolicy(180, true, 900, false, 0, now_);
+            energy_.RecordSuccess(Snapshot(10, 20, now_.AddSeconds(10), null), now_);
+            Check(energy_.NextDueAt == now_.AddSeconds(180), "Saver uses longer interval without reset-triggered network requests.");
+            energy_.RecordFailure(now_.AddSeconds(180));
+            DateTimeOffset backoff_ = energy_.NextDueAt;
+            energy_.ApplyPolicy(60, true, 300, true, 0, now_.AddSeconds(185));
+            Check(energy_.NextDueAt == backoff_, "Power transition does not bypass failure backoff.");
+            QuotaPollScheduler web_ = new QuotaPollScheduler(120, true, now_);
+            web_.ApplyPolicy(600, true, 3600, false, 900, now_);
+            web_.RecordSuccess(Snapshot(10, 20, now_.AddSeconds(10), null), now_);
+            Check(web_.NextDueAt == now_.AddMinutes(10), "Gemini respects the minimum interval even near a reset.");
+            web_.RecordFailure(now_);
+            Check(web_.NextDueAt == now_.AddMinutes(15), "Gemini failures start with a fifteen-minute backoff.");
             Check(QuotaPollScheduler.WakeDelay(now_, now_.AddSeconds(30), now_.AddSeconds(12)) == TimeSpan.FromSeconds(12), "Nearest independent provider deadline wins.");
             Check(QuotaPollScheduler.WakeDelay(now_, now_.AddMinutes(5)) == TimeSpan.FromMinutes(1), "Long waits periodically recheck the system clock.");
             Check(QuotaPollScheduler.WakeDelay(now_, now_.AddSeconds(-1)) == TimeSpan.FromMilliseconds(50), "Overdue work is scheduled promptly without a zero interval.");

@@ -128,7 +128,15 @@ namespace CodexQuota
                 DrawRing(drawingContext, centerPoint_, resetRadius_, resetWidth_, track_, ResetColor,
                     QuotaDisplayFormatter.TimeRemainingFraction(Quota, nowUtc_));
             string label_ = QuotaDisplayFormatter.FormatCenter(Label, Quota, CenterDisplay, nowUtc_);
-            if (!string.IsNullOrEmpty(label_))
+            if (IsStale)
+            {
+                double half_ = Math.Max(1, Math.Min(textRadius_ * 0.52, size_ * 0.16));
+                Pen cross_ = new Pen(new SolidColorBrush(RemainingColor), Math.Max(1.1, size_ * 0.065))
+                    { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                drawingContext.DrawLine(cross_, new Point(center_ - half_, center_ - half_), new Point(center_ + half_, center_ + half_));
+                drawingContext.DrawLine(cross_, new Point(center_ - half_, center_ + half_), new Point(center_ + half_, center_ - half_));
+            }
+            else if (!string.IsNullOrEmpty(label_))
             {
                 double fontSize_ = size_ * (CenterDisplay == "Percent" || CenterDisplay == "ResetPercent" ? 0.35 : 0.4);
                 FormattedText text_ = MakeText(label_, fontSize_);
@@ -136,7 +144,6 @@ namespace CodexQuota
                 if (text_.Width > availableWidth_) text_ = MakeText(label_, fontSize_ * availableWidth_ / text_.Width);
                 drawingContext.DrawText(text_, new Point(center_ - text_.Width / 2, center_ - text_.Height / 2));
             }
-            if (IsStale) drawingContext.DrawEllipse(new SolidColorBrush(RemainingColor), null, new Point(size_ - 1.5, 1.5), 1.3, 1.3);
         }
 
         private static void DrawRing(DrawingContext drawingContext, Point center, double radius, double lineWidth, Color track, Color remaining, double? fraction)

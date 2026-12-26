@@ -63,6 +63,9 @@ internal static class ResetRingTests
                 Check(CountColor(pixels_, true) > 5, placement_ + " time ring renders in an independent color.");
                 Check(CountColor(pixels_, false) > 5, placement_ + " quota ring remains visible.");
                 Check(pixels_[(10 * 20 + 10) * 4 + 3] <= 1, placement_ + " center stays hollow.");
+                byte[] stale_ = Render(quota_, nowUtc_, placement_, "None", true);
+                Check(stale_[(10 * 20 + 10) * 4 + 2] > 100, placement_ + " stale state overrides hidden text with a centered cross.");
+                Check(stale_[(1 * 20 + 18) * 4 + 3] == pixels_[(1 * 20 + 18) * 4 + 3], placement_ + " stale state no longer draws the corner dot.");
                 Render(quota_, nowUtc_, placement_, "ResetPercent");
                 Check(true, placement_ + " time center renders without layout errors.");
             }
@@ -78,13 +81,13 @@ internal static class ResetRingTests
             return 1;
         }
     }
-    private static byte[] Render(QuotaWindow quota, DateTimeOffset nowUtc, string placement, string centerDisplay)
+    private static byte[] Render(QuotaWindow quota, DateTimeOffset nowUtc, string placement, string centerDisplay, bool stale = false)
     {
         RingControl ring_ = new RingControl
         {
             Width = 20, Height = 20, Quota = quota, NowUtc = nowUtc,
             ShowResetRing = true, ResetRingPlacement = placement, CenterDisplay = centerDisplay,
-            RemainingColor = Colors.Red, ResetColor = Colors.Blue, TrackOpacity = 0
+            RemainingColor = Colors.Red, ResetColor = Colors.Blue, TrackOpacity = 0, IsStale = stale
         };
         ring_.Measure(new Size(20, 20)); ring_.Arrange(new Rect(0, 0, 20, 20)); ring_.UpdateLayout();
         RenderTargetBitmap bitmap_ = new RenderTargetBitmap(20, 20, 96, 96, PixelFormats.Pbgra32);

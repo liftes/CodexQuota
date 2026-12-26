@@ -260,6 +260,31 @@ internal static class ApplicationTests
             geminiState_.GetType().GetField("Client").SetValue(geminiState_, fake_);
             Invoke(application_, "ReleaseDisabledProviders");
             Check(fake_.Disposed && geminiState_.GetType().GetField("Client").GetValue(geminiState_) == null, "Disabling an idle provider disposes its connection.");
+            settings_.ShowGemini = true;
+            Check((bool)Invoke(application_, "CanAutoRefresh", geminiState_), "Enabled Gemini defaults to background monitoring.");
+            settings_.GeminiBackgroundPolling = false;
+            Check(!(bool)Invoke(application_, "CanAutoRefresh", geminiState_), "Manual-only Gemini is excluded from scheduling.");
+            settings_.GeminiBackgroundPolling = true;
+            settings_.PowerMode = "Performance";
+            Invoke(application_, "ApplyPowerPolicy");
+            Check((bool)Get(application_, "performanceActive") && !(bool)Get(application_, "saverActive") &&
+                ((QuotaPollScheduler)geminiState_.GetType().GetField("Scheduler").GetValue(geminiState_)).BaseSeconds == 300,
+                "Performance mode applies the configured five-minute Gemini interval.");
+            settings_.PowerMode = "Saver";
+            Invoke(application_, "ApplyPowerPolicy");
+            Check((bool)Get(application_, "saverActive") && ((QuotaPollScheduler)geminiState_.GetType().GetField("Scheduler").GetValue(geminiState_)).BaseSeconds == 900,
+                "Saver mode applies the configured fifteen-minute Gemini interval.");
+            settings_.PowerMode = "Balanced";
+            Invoke(application_, "ApplyPowerPolicy");
+            Check(!(bool)Get(application_, "saverActive") && !(bool)Get(application_, "performanceActive") &&
+                ((QuotaPollScheduler)geminiState_.GetType().GetField("Scheduler").GetValue(geminiState_)).BaseSeconds == 600,
+                "Balanced mode restores its independent interval.");
+            settings_.PowerMode = "Auto";
+            geminiState_.GetType().GetField("LoginRequired").SetValue(geminiState_, true);
+            Check(!(bool)Invoke(application_, "CanAutoRefresh", geminiState_), "Login required pauses automatic Gemini refresh.");
+            Check((bool)Invoke(application_, "IsProviderStale", geminiState_), "Login failure marks even a first-read ring stale.");
+            geminiState_.GetType().GetField("LoginRequired").SetValue(geminiState_, false);
+            settings_.GeminiBackgroundPolling = false; settings_.ShowGemini = false;
             System.Windows.Threading.DispatcherTimer wake_ = new System.Windows.Threading.DispatcherTimer();
             System.Windows.Threading.DispatcherTimer clock_ = new System.Windows.Threading.DispatcherTimer();
             Set(application_, "refreshTimer", wake_);
@@ -281,6 +306,19 @@ internal static class ApplicationTests
             Set(application_, "nativeHoverIndex", -1);
             Invoke(application_, "UpdateClockCadence");
             Check(clock_.Interval == TimeSpan.FromSeconds(5), "Leaving hover restores the background clock cadence.");
+            Set(application_, "saverActive", true);
+            Invoke(application_, "UpdateClockCadence");
+            Check(clock_.Interval == TimeSpan.FromSeconds(15), "Saver mode reduces idle clock wakes.");
+            Set(application_, "nativeHoverIndex", 0);
+            Invoke(application_, "UpdateClockCadence");
+            Check(clock_.Interval == TimeSpan.FromSeconds(1), "Saver retains interactive hover cadence.");
+            Set(application_, "nativeHoverIndex", -1);
+            Set(application_, "saverActive", false);
+            Set(application_, "networkUnavailable", true);
+            Invoke(application_, "ScheduleQuotaWake");
+            Check(!wake_.IsEnabled, "Offline state pauses polling.");
+            Check((bool)Invoke(application_, "IsProviderStale", codexState_), "Offline state marks quota stale.");
+            Set(application_, "networkUnavailable", false);
             wake_.Stop(); clock_.Stop();
             Set(application_, "refreshTimer", null); Set(application_, "clockTimer", null);
             settings_.ShowResetRing = resetRing_;
