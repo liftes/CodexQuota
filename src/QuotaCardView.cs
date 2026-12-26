@@ -11,10 +11,11 @@ namespace CodexQuota
 {
     public sealed class QuotaCardView : StackPanel
     {
-        private readonly TextBlock heading, value, date, clock, fraction, countdown, status, today, usageCheck;
+        private readonly TextBlock heading, value, date, clock, fraction, countdown, status, today, usageCheck, refreshStatus;
         private readonly RingControl ring;
         private readonly StackPanel history;
         private readonly Button toggle, refresh;
+        private readonly System.Windows.Shapes.Path toggleIcon;
         private string lastLabel; private QuotaWindow lastQuota; private bool lastStale;
         private readonly Action layoutChanged;
         private readonly HoverAppearance appearance;
@@ -31,6 +32,7 @@ namespace CodexQuota
             expansionLevel = level_;
             history.Visibility = level_ == 0 ? Visibility.Collapsed : Visibility.Visible;
             UpdateUsage(usage, true);
+            UpdateExpansionButton();
             if (layoutChanged != null) layoutChanged();
         }
         public QuotaCardView(HoverAppearance appearance, bool showUsage, Action settings, Action refreshAction, Action layoutChanged, Action<int> expansionChanged = null)
@@ -42,18 +44,67 @@ namespace CodexQuota
             Grid header_=new Grid(); header_.ColumnDefinitions.Add(new ColumnDefinition()); header_.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             StackPanel left_=new StackPanel{VerticalAlignment=VerticalAlignment.Center}; heading=Text("",appearance.TitleFontSize,false); heading.Name="QuotaHoverHeading";heading.FontWeight=FontWeights.SemiBold;left_.Children.Add(heading);
             value=Text("",appearance.ValueFontSize,false);value.Name="QuotaHoverRemaining";value.FontWeight=FontWeights.Bold;value.Margin=new Thickness(0,6,0,0);left_.Children.Add(value);header_.Children.Add(left_);
-            ring=new RingControl{Width=72,Height=72,CenterDisplay="None",ShowResetRing=true,ResetRingPlacement="Inner",Margin=new Thickness(10,0,0,0),TrackOpacity=.35};ring.Visibility=appearance.ShowCardRing?Visibility.Visible:Visibility.Collapsed;Grid.SetColumn(ring,1);header_.Children.Add(ring);Children.Add(header_);Line();
+            ring=new RingControl{Width=60,Height=60,CenterDisplay="None",ShowResetRing=true,ResetRingPlacement="Inner",Margin=new Thickness(10,0,0,0),TrackOpacity=.35};ring.Visibility=appearance.ShowCardRing?Visibility.Visible:Visibility.Collapsed;Grid.SetColumn(ring,1);header_.Children.Add(ring);Children.Add(header_);Line();
             Grid grid_=new Grid();grid_.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1.3,GridUnitType.Star)});grid_.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});for(int i_=0;i_<3;i_++)grid_.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             Put(grid_,Text("下次重置",appearance.DetailFontSize,true),0,0);Put(grid_,Text("距重置",appearance.DetailFontSize,true),0,1);
             date=Text("",appearance.DetailFontSize,false);date.Name="QuotaResetDate";date.TextWrapping=TextWrapping.NoWrap;date.TextTrimming=TextTrimming.CharacterEllipsis;date.SizeChanged+=delegate{FitDate();};fraction=Text("",appearance.DetailFontSize,false);Put(grid_,date,1,0);Put(grid_,fraction,1,1);
             double clockSize_=Math.Min(appearance.ValueFontSize,Math.Max(14,appearance.ContentWidth/14));clock=Text("",clockSize_,false);countdown=Text("",clockSize_,false);foreach(var block_ in new[]{clock,countdown}){block_.FontFamily=new FontFamily("Consolas");block_.FontWeight=FontWeights.SemiBold;}
             Put(grid_,clock,2,0);Put(grid_,countdown,2,1);Children.Add(grid_);status=Text("",appearance.DetailFontSize,true);status.Margin=new Thickness(0,6,0,0);Children.Add(status);
-            if(showUsage){Line();Grid token_=new Grid();token_.ColumnDefinitions.Add(new ColumnDefinition());token_.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});token_.Children.Add(Text("Token 用量（今日）",appearance.DetailFontSize,false));today=Text("--  ⌄",appearance.DetailFontSize,false);Grid.SetColumn(today,1);token_.Children.Add(today);toggle=ActionButton(token_);toggle.Name="TokenExpansionToggle";toggle.HorizontalContentAlignment=HorizontalAlignment.Stretch;toggle.ToolTip="点击切换：今日 → 近3/7/30天 → 热力图 → 今日";toggle.Click+=delegate{SetExpansionLevel((expansionLevel+1)%3);if(this.expansionChanged!=null)this.expansionChanged(expansionLevel);};Children.Add(toggle);usageCheck=Text("每日核对 · 本机缓存",Math.Max(10,appearance.DetailFontSize-2),true);usageCheck.Margin=new Thickness(0,2,0,0);Children.Add(usageCheck);history=new StackPanel{Visibility=expansionLevel==0?Visibility.Collapsed:Visibility.Visible,Margin=new Thickness(0,14,0,0)};Children.Add(history);}
-            Line();Grid footer_=new Grid();footer_.ColumnDefinitions.Add(new ColumnDefinition());footer_.ColumnDefinitions.Add(new ColumnDefinition());Button settings_=ActionButton("⚙  设置");settings_.HorizontalAlignment=HorizontalAlignment.Left;settings_.Click+=delegate{if(settings!=null)settings();};footer_.Children.Add(settings_);refresh=ActionButton("↻  立即刷新");refresh.HorizontalAlignment=HorizontalAlignment.Right;refresh.Click+=delegate{if(refreshAction!=null)refreshAction();};Grid.SetColumn(refresh,1);footer_.Children.Add(refresh);Children.Add(footer_);
+            if (showUsage)
+            {
+                Line();
+                Grid token_ = new Grid { Name="TokenTodayRow", Margin=new Thickness(0,3,0,3) };
+                token_.ColumnDefinitions.Add(new ColumnDefinition());
+                token_.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+                token_.Children.Add(Text("Token 用量（今日）",appearance.DetailFontSize,false));
+                today=Text("--",appearance.DetailFontSize,false);today.TextAlignment=TextAlignment.Right;Grid.SetColumn(today,1);token_.Children.Add(today);
+                Children.Add(token_);
+                usageCheck=Text("每日核对 · 本机缓存",Math.Max(10,appearance.DetailFontSize-2),true);usageCheck.Margin=new Thickness(0,2,0,0);Children.Add(usageCheck);
+                history=new StackPanel{Visibility=expansionLevel==0?Visibility.Collapsed:Visibility.Visible,Margin=new Thickness(0,14,0,0)};Children.Add(history);
+            }
+            Line();
+            Grid footer_ = new Grid { Name="QuotaCardFooter" };
+            footer_.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+            footer_.ColumnDefinitions.Add(new ColumnDefinition());
+            footer_.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+            if (showUsage)
+            {
+                toggle=IconButton("TokenExpansionToggle", "", "M4,6 H20", out toggleIcon);
+                toggle.Click+=delegate { SetExpansionLevel((expansionLevel+1)%3);if(this.expansionChanged!=null)this.expansionChanged(expansionLevel); };
+                footer_.Children.Add(toggle);UpdateExpansionButton();
+            }
+            refreshStatus=Text("",Math.Max(10,appearance.DetailFontSize-2),true);refreshStatus.TextAlignment=TextAlignment.Right;refreshStatus.TextWrapping=TextWrapping.NoWrap;refreshStatus.TextTrimming=TextTrimming.CharacterEllipsis;refreshStatus.VerticalAlignment=VerticalAlignment.Center;refreshStatus.Margin=new Thickness(6,0,8,0);Grid.SetColumn(refreshStatus,1);footer_.Children.Add(refreshStatus);
+            StackPanel actions_=new StackPanel { Orientation=Orientation.Horizontal, HorizontalAlignment=HorizontalAlignment.Right };
+            System.Windows.Shapes.Path icon_;
+            Button settings_=IconButton("QuotaSettingsButton","设置","M9.5,3 L14.5,3 L15.2,6 L17.2,7.2 L20.1,6.3 L22.5,10.5 L20.2,12 L20.2,14 L22.5,15.5 L20.1,19.7 L17.2,18.8 L15.2,20 L14.5,23 L9.5,23 L8.8,20 L6.8,18.8 L3.9,19.7 L1.5,15.5 L3.8,14 L3.8,12 L1.5,10.5 L3.9,6.3 L6.8,7.2 L8.8,6 Z M15.5,13 A3.5,3.5 0 1 1 8.5,13 A3.5,3.5 0 1 1 15.5,13",out icon_);
+            settings_.Click+=delegate{if(settings!=null)settings();};actions_.Children.Add(settings_);
+            refresh=IconButton("QuotaRefreshButton","立即刷新","M20,11 A8,8 0 0 0 6.3,5.3 L3,9 M3,3 V9 H9 M4,13 A8,8 0 0 0 17.7,18.7 L21,15 M15,15 H21 V21",out icon_);
+            refresh.Click+=delegate{if(refreshAction!=null)refreshAction();};actions_.Children.Add(refresh);
+            Grid.SetColumn(actions_,2);footer_.Children.Add(actions_);Children.Add(footer_);
         }
         private static TextBlock Text(string text,double size,bool secondary){var t_=new TextBlock{Text=text,FontSize=size,TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Segoe UI, Microsoft YaHei UI")};t_.SetResourceReference(TextBlock.ForegroundProperty,secondary?"QuotaTooltipSecondary":"QuotaTooltipText");return t_;}
-        private static Button ActionButton(object content){var b_=new Button{Content=content,Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0,5,0,5),Cursor=System.Windows.Input.Cursors.Hand,Focusable=false,FontSize=13};
-            var template_=new ControlTemplate(typeof(Button));var border_=new FrameworkElementFactory(typeof(Border));border_.Name="ActionSurface";border_.SetValue(Border.CornerRadiusProperty,new CornerRadius(5));border_.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});var presenter_=new FrameworkElementFactory(typeof(ContentPresenter));presenter_.SetValue(ContentPresenter.MarginProperty,new Thickness(0,5,0,5));presenter_.SetValue(ContentPresenter.HorizontalAlignmentProperty,HorizontalAlignment.Stretch);border_.AppendChild(presenter_);template_.VisualTree=border_;var trigger_=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};trigger_.Setters.Add(new Setter(Border.BackgroundProperty,new DynamicResourceExtension("QuotaHover"),"ActionSurface"));template_.Triggers.Add(trigger_);b_.Template=template_;b_.SetResourceReference(Control.ForegroundProperty,"QuotaTooltipSecondary");return b_;}
+        private static Button IconButton(string name,string label,string geometry,out System.Windows.Shapes.Path icon)
+        {
+            var b_=new Button { Name=name,Width=30,Height=28,Background=Brushes.Transparent,BorderThickness=new Thickness(0),Padding=new Thickness(0),Cursor=System.Windows.Input.Cursors.Hand,Focusable=false,ToolTip=label,HorizontalContentAlignment=HorizontalAlignment.Center,VerticalContentAlignment=VerticalAlignment.Center };
+            System.Windows.Automation.AutomationProperties.SetName(b_,label);
+            var template_=new ControlTemplate(typeof(Button));var border_=new FrameworkElementFactory(typeof(Border));border_.Name="ActionSurface";border_.SetValue(Border.CornerRadiusProperty,new CornerRadius(5));border_.SetBinding(Border.BackgroundProperty,new System.Windows.Data.Binding("Background"){RelativeSource=new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.TemplatedParent)});
+            var presenter_=new FrameworkElementFactory(typeof(ContentPresenter));presenter_.SetValue(ContentPresenter.HorizontalAlignmentProperty,HorizontalAlignment.Center);presenter_.SetValue(ContentPresenter.VerticalAlignmentProperty,VerticalAlignment.Center);border_.AppendChild(presenter_);template_.VisualTree=border_;
+            var hover_=new Trigger{Property=UIElement.IsMouseOverProperty,Value=true};hover_.Setters.Add(new Setter(Border.BackgroundProperty,new DynamicResourceExtension("QuotaHover"),"ActionSurface"));template_.Triggers.Add(hover_);
+            var disabled_=new Trigger{Property=UIElement.IsEnabledProperty,Value=false};disabled_.Setters.Add(new Setter(UIElement.OpacityProperty,0.45));template_.Triggers.Add(disabled_);b_.Template=template_;
+            icon=new System.Windows.Shapes.Path { Data=Geometry.Parse(geometry),Width=16,Height=16,Stretch=Stretch.Uniform,StrokeThickness=1.4,StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,StrokeLineJoin=PenLineJoin.Round };
+            icon.SetResourceReference(Shape.StrokeProperty,"QuotaTooltipSecondary");
+            b_.Content=icon;return b_;
+        }
+        private void UpdateExpansionButton()
+        {
+            if(toggle==null)return;
+            // Fixed 24-unit icon canvas, with the active level distinguished by the line count.
+            toggleIcon.Data=Geometry.Parse(expansionLevel==0?"M3,3 H21 V21 H3 Z M6,8 H18":expansionLevel==1?"M3,3 H21 V21 H3 Z M6,8 H18 M6,13 H18":"M3,3 H21 V21 H3 Z M6,8 H18 M6,12 H18 M6,16 H18");
+            string current_=new[]{"今日","近3/7/30天","完整热力图"}[expansionLevel];
+            string next_=new[]{"近3/7/30天","完整热力图","今日"}[expansionLevel];
+            toggle.ToolTip="当前："+current_+"；切换至："+next_;
+            System.Windows.Automation.AutomationProperties.SetName(toggle,"切换 Token 详情："+current_+" → "+next_);
+        }
         private void Line(){var line_=new Border{Height=1,Opacity=.65,Margin=new Thickness(0,17,0,15)};line_.SetResourceReference(Border.BackgroundProperty,"QuotaTooltipBorder");Children.Add(line_);}
         private static void Put(Grid grid,TextBlock block,int row,int col){block.Margin=new Thickness(col==0?0:6,row==0?0:5,col==0?6:0,0);block.TextAlignment=col==0?TextAlignment.Left:TextAlignment.Right;Grid.SetRow(block,row);Grid.SetColumn(block,col);grid.Children.Add(block);}
         private void FitDate()
@@ -71,7 +122,11 @@ namespace CodexQuota
             bool known_=quota!=null&&quota.ResetsAt.HasValue;double? f_=QuotaDisplayFormatter.TimeRemainingFraction(quota,now);string dateText_=known_?quota.ResetsAt.Value.ToLocalTime().ToString("yyyy年MM月dd日 ddd",CultureInfo.GetCultureInfo("zh-CN")):"重置时间未知";if(date.Text!=dateText_){date.Text=dateText_;date.ToolTip=dateText_;FitDate();}clock.Text=known_?quota.ResetsAt.Value.ToLocalTime().ToString("HH:mm:ss"):"--:--:--";countdown.Text=known_?FormatCountdown(quota.ResetsAt.Value-now):"--:--:--";fraction.Text="时间剩余 "+(f_.HasValue?(f_.Value*100).ToString("0.#")+"%":"--");
             status.Text=(stale?"数据已过期 · 等待刷新  ":"")+(known_&&quota.ResetsAt.Value<=now?"等待服务器确认":quota!=null&&!known_?"未提供重置时间":"");status.Visibility=String.IsNullOrEmpty(status.Text)?Visibility.Collapsed:Visibility.Visible;
         }
-        public void SetRefreshStatus(string text,bool busy){refresh.Content=text;refresh.IsEnabled=!busy;}
+        public void SetRefreshStatus(string text,bool busy)
+        {
+            refresh.ToolTip=text;System.Windows.Automation.AutomationProperties.SetName(refresh,text);
+            refresh.IsEnabled=!busy;refreshStatus.Text=text.Contains("立即刷新")?"":text;
+        }
         public void UpdateUsage(TokenUsageSnapshot snapshot, bool force=false)
         {
             if(today==null)return;
@@ -81,19 +136,19 @@ namespace CodexQuota
             usage=snapshot;usageDate=day_;
             DateTimeOffset? checked_=snapshot==null?null:snapshot.LastTodayCheckedAt??snapshot.LastCheckedAt;
             usageCheck.Text=checked_.HasValue?"上次核对："+checked_.Value.ToLocalTime().ToString("MM-dd HH:mm")+(snapshot.TodayCheckComplete?"":" · 记录可能不完整"):"本机缓存 · 等待读取";
-            today.Text=(snapshot==null?"读取中…":snapshot.TodaySum(day_))+(expansionLevel==2?"  ⌃":"  ⌄");
+            today.Text=snapshot==null?"读取中…":snapshot.TodaySum(day_);
             history.Children.Clear();
             if(expansionLevel==0)return;
             Grid totals_=new Grid { Name="TokenPeriodTotals" };
             for(int i_=0;i_<3;i_++){
-                totals_.ColumnDefinitions.Add(new ColumnDefinition());var panel_=new StackPanel();int days_=new[]{3,7,30}[i_];
-                panel_.Children.Add(Text("近"+days_+"天",appearance.DetailFontSize,true));
-                var t_=Text(snapshot==null?"--":snapshot.Sum(day_,days_),appearance.DetailFontSize+3,false);t_.FontWeight=FontWeights.SemiBold;panel_.Children.Add(t_);Grid.SetColumn(panel_,i_);totals_.Children.Add(panel_);
+                totals_.ColumnDefinitions.Add(new ColumnDefinition());var panel_=new StackPanel{HorizontalAlignment=i_==0?HorizontalAlignment.Left:i_==1?HorizontalAlignment.Center:HorizontalAlignment.Right};int days_=new[]{3,7,30}[i_];
+                var label_=Text("近"+days_+"天",appearance.DetailFontSize,true);label_.TextAlignment=i_==0?TextAlignment.Left:i_==1?TextAlignment.Center:TextAlignment.Right;panel_.Children.Add(label_);
+                var t_=Text(snapshot==null?"--":snapshot.Sum(day_,days_),appearance.DetailFontSize+3,false);t_.FontWeight=FontWeights.SemiBold;t_.TextAlignment=label_.TextAlignment;panel_.Children.Add(t_);Grid.SetColumn(panel_,i_);totals_.Children.Add(panel_);
             }
             history.Children.Add(totals_);
             if(expansionLevel==1)return;
-            var heat_=new Grid { Name="TokenHeatmap", Margin=new Thickness(0,16,0,0) };heat_.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(18)});DateTime start_=day_.AddDays(-89);DateTime monday_=start_.AddDays(-((int)start_.DayOfWeek+6)%7);int weeks_=(int)((day_-monday_).TotalDays/7)+1;for(int i_=0;i_<weeks_;i_++)heat_.ColumnDefinitions.Add(new ColumnDefinition());for(int i_=0;i_<8;i_++)heat_.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});double cell_=Math.Max(5,Math.Min(18,(appearance.ContentWidth-20)/weeks_-3));
-            long[] levels_=snapshot==null?new long[0]:snapshot.Days.Values.Where(x=>x.Total>0).Select(x=>x.Total).OrderBy(x=>x).ToArray();for(int i_=0;i_<7;i_+=2){var t_=Text(new[]{"一","三","五","日"}[i_/2],10,true);Grid.SetRow(t_,i_+1);heat_.Children.Add(t_);}for(int w_=0;w_<weeks_;w_++){DateTime week_=monday_.AddDays(w_*7);if(w_==0||week_.AddDays(6).Month!=week_.AddDays(-1).Month){var m_=Text(week_.AddDays(6).Month+"月",10,true);m_.TextWrapping=TextWrapping.NoWrap;Grid.SetColumn(m_,w_+1);Grid.SetColumnSpan(m_,Math.Min(3,weeks_-w_));heat_.Children.Add(m_);}for(int d_=0;d_<7;d_++){DateTime dt_=week_.AddDays(d_);if(dt_<start_||dt_>day_)continue;TokenTotals n_=snapshot==null?null:snapshot.At(dt_);int level_=n_==null||n_.Total==0?0:Math.Min(4,1+4*Array.BinarySearch(levels_,n_.Total)/Math.Max(1,levels_.Length));var b_=new Border{MaxWidth=cell_,Height=cell_,Margin=new Thickness(1.5),CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Stretch,Opacity=n_==null?.35:1};b_.SetResourceReference(Border.BackgroundProperty,"QuotaTooltipBorder");if(level_>0)b_.Background=new SolidColorBrush(Color.FromArgb((byte)(55+level_*50),accent.R,accent.G,accent.B));if(dt_==day_){b_.BorderThickness=new Thickness(1);b_.SetResourceReference(Border.BorderBrushProperty,"QuotaTooltipText");}b_.ToolTip=dt_.ToString("yyyy-MM-dd")+"  "+(n_==null?"无可用记录":n_.Total.ToString("N0")+" Tokens  · 输入 "+n_.Input.ToString("N0")+" · 输出 "+n_.Output.ToString("N0"));Grid.SetRow(b_,d_+1);Grid.SetColumn(b_,w_+1);heat_.Children.Add(b_);}}history.Children.Add(heat_);
+            var heat_=new Grid { Name="TokenHeatmap", Margin=new Thickness(0,16,0,0) };heat_.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(appearance.DetailFontSize+8)});DateTime start_=day_.AddDays(-89);DateTime monday_=start_.AddDays(-((int)start_.DayOfWeek+6)%7);int weeks_=(int)((day_-monday_).TotalDays/7)+1;for(int i_=0;i_<weeks_;i_++)heat_.ColumnDefinitions.Add(new ColumnDefinition());for(int i_=0;i_<8;i_++)heat_.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});double cell_=Math.Max(5,Math.Min(24,(appearance.ContentWidth-appearance.DetailFontSize-8)/weeks_-4));
+            long[] levels_=snapshot==null?new long[0]:snapshot.Days.Values.Where(x=>x.Total>0).Select(x=>x.Total).OrderBy(x=>x).ToArray();for(int i_=0;i_<7;i_+=2){var t_=Text(new[]{"一","三","五","日"}[i_/2],appearance.DetailFontSize,true);t_.VerticalAlignment=VerticalAlignment.Center;Grid.SetRow(t_,i_+1);heat_.Children.Add(t_);}for(int w_=0;w_<weeks_;w_++){DateTime week_=monday_.AddDays(w_*7);if(w_==0||week_.AddDays(6).Month!=week_.AddDays(-1).Month){var m_=Text(week_.AddDays(6).Month+"月",appearance.DetailFontSize,true);m_.TextWrapping=TextWrapping.NoWrap;Grid.SetColumn(m_,w_+1);Grid.SetColumnSpan(m_,Math.Min(3,weeks_-w_));heat_.Children.Add(m_);}for(int d_=0;d_<7;d_++){DateTime dt_=week_.AddDays(d_);if(dt_<start_||dt_>day_)continue;TokenTotals n_=snapshot==null?null:snapshot.At(dt_);int level_=n_==null||n_.Total==0?0:Math.Min(4,1+4*Array.BinarySearch(levels_,n_.Total)/Math.Max(1,levels_.Length));var b_=new Border{Width=cell_,Height=cell_,Margin=new Thickness(2),CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Center,Opacity=n_==null?.35:1};b_.SetResourceReference(Border.BackgroundProperty,"QuotaTooltipBorder");if(level_>0)b_.Background=new SolidColorBrush(Color.FromArgb((byte)(55+level_*50),accent.R,accent.G,accent.B));if(dt_==day_){b_.BorderThickness=new Thickness(1);b_.SetResourceReference(Border.BorderBrushProperty,"QuotaTooltipText");}b_.ToolTip=dt_.ToString("yyyy-MM-dd")+"  "+(n_==null?"无可用记录":n_.Total.ToString("N0")+" Tokens  · 输入 "+n_.Input.ToString("N0")+" · 输出 "+n_.Output.ToString("N0"));Grid.SetRow(b_,d_+1);Grid.SetColumn(b_,w_+1);heat_.Children.Add(b_);}}history.Children.Add(heat_);
         }
     }
 }

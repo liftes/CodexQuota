@@ -16,7 +16,7 @@ namespace CodexQuota
         private readonly DispatcherTimer showTimer;
         private readonly DispatcherTimer leaveTimer;
         private QuotaCardView card;
-        private ScrollViewer scroll;
+        private Viewbox viewport;
         private Color accent = Color.FromRgb(131,184,255), reset = Color.FromRgb(180,190,200);
         private TokenUsageSnapshot usage;
         public Action OpenSettings;
@@ -27,8 +27,8 @@ namespace CodexQuota
         public string CurrentKey { get { return pendingKey; } }
         public ContentControl Surface { get; private set; }
         public void SetColors(Color color, Color resetColor) { accent=color;reset=resetColor; }
-        public void SetUsage(TokenUsageSnapshot snapshot) {usage=snapshot;if(card!=null)card.UpdateUsage(snapshot);}
-        public void SetRefreshStatus(string key,string text,bool busy){if(card!=null&&pendingKey==key)card.SetRefreshStatus(text,busy);}
+        public void SetUsage(TokenUsageSnapshot snapshot) {usage=snapshot;if(card!=null){card.UpdateUsage(snapshot);if(Popup.IsOpen)RefreshContent();}}
+        public void SetRefreshStatus(string key,string text,bool busy){if(card!=null&&pendingKey==key){card.SetRefreshStatus(text,busy);if(Popup.IsOpen)ScheduleLayoutRefresh();}}
         public void LeaveRing(){if(!Popup.IsOpen){Close();return;}leaveTimer.Start();}
         private void OnLeaveTimer(object sender,EventArgs e){if(!Popup.IsOpen){leaveTimer.Stop();return;} if(Surface.IsMouseOver){leaveTimer.Stop();return;}Close();}
         private string pendingKey;
@@ -68,7 +68,7 @@ namespace CodexQuota
         {
             if (disposed) return;
             appearance = (hoverAppearance ?? new HoverAppearance()).Clone().Normalize();
-            card=null;
+            ReleaseCard();
             if (Popup.IsOpen) RefreshContent();
         }
 
@@ -102,7 +102,7 @@ namespace CodexQuota
             screenX = physicalX;
             screenY = physicalY;
             if (!hasAnchor) screenScale = ValidScale(scale);
-            if (Popup.IsOpen) RefreshContent();
+            if (Popup.IsOpen) { if(hasAnchor)UpdateCard();else RefreshContent(); }
             else if (!sameCandidate_) showTimer.Start();
         }
 
@@ -130,44 +130,79 @@ namespace CodexQuota
             if (pendingKey != null && pendingKey.StartsWith("codex",StringComparison.OrdinalIgnoreCase) && RequestUsage!=null) RequestUsage();
         }
 
+        private void ReleaseCard()
+        {
+            if(card!=null)card.SizeChanged-=OnPopupSizeChanged;
+            card=null;viewport=null;Surface.Content=null;
+        }
+
+        // The width preference is a reference at 1920 logical pixels. DPI is
+        // already applied by WPF; only the remaining resolution difference is scaled.
+        public static double MonitorContentScale(double physicalWidth, double dpiScale)
+        {
+            double logicalWidth_=physicalWidth/ValidScale(dpiScale);
+            return Math.Max(.75,Math.Min(1.35,Math.Sqrt(Math.Max(1,logicalWidth_)/1920.0)));
+        }
+
+        // WPF Popup also limits the window to roughly 75% of a monitor dimension.
+        // Reserve a pixel for rounding so the native window never clips the layout.
+        public static Size FitContent(Size natural, Size available, double preferredScale, double chromeWidth, double chromeHeight)
+        {
+            double scale_=Math.Min(preferredScale,Math.Min(Math.Max(1,available.Width-chromeWidth)/Math.Max(1,natural.Width),Math.Max(1,available.Height-chromeHeight)/Math.Max(1,natural.Height)));
+            return new Size(Math.Max(1,natural.Width*scale_),Math.Max(1,natural.Height*scale_));
+        }
+
         private void RefreshContent()
         {
-            Vector popupScale_ = GetPopupScale();
-            if(card==null){
+            if(disposed || pendingLabel==null)return;
+            Vector popupScale_=GetPopupScale();
+            if(card==null)
+            {
                 card=new QuotaCardView(appearance,appearance.ShowTokenUsage&&pendingKey!=null&&pendingKey.StartsWith("codex",StringComparison.OrdinalIgnoreCase),
                     delegate{Close();if(OpenSettings!=null)OpenSettings();},delegate{if(RefreshProvider!=null)RefreshProvider(pendingKey);},RefreshContent, delegate(int level) { appearance.TokenExpansionLevel=level; if(TokenExpansionChanged!=null)TokenExpansionChanged(level); });
-                scroll=new ScrollViewer{Content=card,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};Surface.Content=scroll;
+                card.SizeChanged+=OnPopupSizeChanged;
+                viewport=new Viewbox { Child=card,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.Both,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
+                Surface.Content=viewport;
             }
             UpdateCard();
-            FrameworkElement content_=card;
-            // Measure the real tooltip template, including its padding and border.
-            // A ScrollViewer keeps enlarged text accessible on unusually small screens.
+            // Measure the actual card independently from the last popup viewport.
+            // The Viewbox then uses exactly that natural aspect ratio. No scrollbar
+            // can consume space or trap the card at the previously measured height.
+            card.Measure(new Size(appearance.ContentWidth,Double.PositiveInfinity));
+            Size natural_=card.DesiredSize;
             Surface.ApplyTemplate();
-            double horizontalChrome_ = Surface.Padding.Left + Surface.Padding.Right + Surface.BorderThickness.Left + Surface.BorderThickness.Right;
-            double desiredWidth_ = appearance.ContentWidth + horizontalChrome_;
-            Surface.MaxWidth = hasAnchor ? Math.Max(1, Math.Min(desiredWidth_, screenBounds.Width / popupScale_.X)) : desiredWidth_;
-            Surface.MaxHeight = hasAnchor ? Math.Max(1, screenBounds.Height / popupScale_.Y) : Double.PositiveInfinity;
-            content_.Width = Math.Max(1, Math.Min(appearance.ContentWidth, Surface.MaxWidth - horizontalChrome_));
-            content_.MaxWidth = content_.Width;
-            Surface.Measure(new Size(Surface.MaxWidth, Surface.MaxHeight));
-            Size measured_ = Surface.DesiredSize;
-            if (hasAnchor)
+            double chromeWidth_=Surface.Padding.Left+Surface.Padding.Right+Surface.BorderThickness.Left+Surface.BorderThickness.Right;
+            double chromeHeight_=Surface.Padding.Top+Surface.Padding.Bottom+Surface.BorderThickness.Top+Surface.BorderThickness.Bottom;
+            Rect screen_=screenBounds;
+            if(!hasAnchor)
             {
-                Rect bounds_ = ComputePopupBounds(ringBounds, taskbarBounds, screenBounds,
-                    new Size(measured_.Width * popupScale_.X, measured_.Height * popupScale_.Y), screenScale);
-                Surface.MaxWidth = bounds_.Width / popupScale_.X;
-                Surface.MaxHeight = bounds_.Height / popupScale_.Y;
-                // A vertical scrollbar takes a small part of the available text width.
-                content_.Width = Math.Max(1, Math.Min(appearance.ContentWidth, Surface.MaxWidth - horizontalChrome_ - (measured_.Height > Surface.MaxHeight ? SystemParameters.VerticalScrollBarWidth : 0)));
-                content_.MaxWidth = content_.Width;
-                Surface.Measure(new Size(Surface.MaxWidth, Surface.MaxHeight));
-                bounds_ = ComputePopupBounds(ringBounds, taskbarBounds, screenBounds,
-                    new Size(Surface.DesiredSize.Width * popupScale_.X, Surface.DesiredSize.Height * popupScale_.Y), screenScale);
-                SetPhysicalOrigin(bounds_.Left, bounds_.Top);
+                var bounds_=System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point((int)screenX,(int)screenY)).WorkingArea;
+                screen_=new Rect(bounds_.Left,bounds_.Top,bounds_.Width,bounds_.Height);
+            }
+            double maxWidth_=screen_.Width*.75, maxHeight_=screen_.Height*.75;
+            if(hasAnchor)
+            {
+                Rect inward_=ComputePopupBounds(ringBounds,taskbarBounds,screen_,new Size(screen_.Width,screen_.Height),screenScale);
+                maxWidth_=Math.Min(maxWidth_,inward_.Width);maxHeight_=Math.Min(maxHeight_,inward_.Height);
+            }
+            Size available_=new Size(Math.Max(1,(maxWidth_-2)/popupScale_.X),Math.Max(1,(maxHeight_-2)/popupScale_.Y));
+            Size fit_=FitContent(natural_,available_,MonitorContentScale(screen_.Width,popupScale_.X),chromeWidth_,chromeHeight_);
+            viewport.Width=fit_.Width;viewport.Height=fit_.Height;
+            Surface.MaxWidth=available_.Width;Surface.MaxHeight=available_.Height;
+            Surface.Width=Math.Min(available_.Width,fit_.Width+chromeWidth_);Surface.Height=Math.Min(available_.Height,fit_.Height+chromeHeight_);
+            Surface.Measure(new Size(Surface.Width,Surface.Height));
+            Size physical_=new Size(Surface.Width*popupScale_.X,Surface.Height*popupScale_.Y);
+            if(hasAnchor)
+            {
+                Rect bounds_=ComputePopupBounds(ringBounds,taskbarBounds,screen_,physical_,screenScale);
+                SetPhysicalOrigin(bounds_.Left,bounds_.Top);
             }
             else
             {
-                SetPhysicalOrigin(screenX - 18 * popupScale_.X, screenY - (measured_.Height + 8) * popupScale_.Y);
+                double x_=Math.Max(screen_.Left,Math.Min(screen_.Right-physical_.Width,screenX-physical_.Width/2));
+                double y_=screenY-physical_.Height-8*popupScale_.Y;
+                if(y_<screen_.Top)y_=screenY+8*popupScale_.Y;
+                SetPhysicalOrigin(x_,Math.Max(screen_.Top,Math.Min(screen_.Bottom-physical_.Height,y_)));
             }
         }
 
@@ -201,6 +236,11 @@ namespace CodexQuota
         }
 
         private void OnPopupSizeChanged(object sender, SizeChangedEventArgs eventArgs)
+        {
+            ScheduleLayoutRefresh();
+        }
+
+        private void ScheduleLayoutRefresh()
         {
             if (disposed || !Popup.IsOpen || layoutRefreshPending) return;
             layoutRefreshPending = true;
@@ -271,13 +311,13 @@ namespace CodexQuota
             Surface.Background = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipSurface"];
             Surface.Foreground = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipText"];
             Surface.BorderBrush = (System.Windows.Media.Brush)Application.Current.Resources["QuotaTooltipBorder"];
-            if (Popup.IsOpen) { card=null; RefreshContent(); }
+            if (Popup.IsOpen) { ReleaseCard(); RefreshContent(); }
         }
 
         public void Close()
         {
             showTimer.Stop(); leaveTimer.Stop();
-            bool wasOpen_=Popup.IsOpen; Popup.IsOpen = false; card=null;scroll=null;
+            bool wasOpen_=Popup.IsOpen; Popup.IsOpen = false; ReleaseCard();
             pendingKey = null;
             pendingLabel = null;
             pendingQuota = null;

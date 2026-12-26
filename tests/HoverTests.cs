@@ -39,6 +39,7 @@ internal static class HoverTests
         if (panel_ != null) foreach (FrameworkElement child_ in panel_.Children) result_.AddRange(Blocks(child_));
         ContentControl content_ = element as ContentControl;
         if (content_ != null && content_.Content is FrameworkElement) result_.AddRange(Blocks((FrameworkElement)content_.Content));
+        Decorator decorator_=element as Decorator; if(decorator_!=null && decorator_.Child is FrameworkElement)result_.AddRange(Blocks((FrameworkElement)decorator_.Child));
         return result_;
     }
     private static string Text(FrameworkElement element)
@@ -49,11 +50,16 @@ internal static class HoverTests
     }
     private static bool HasNamed(FrameworkElement element, string name)
     {
-        if (element.Name == name) return true;
+        return FindNamed(element,name)!=null;
+    }
+    private static FrameworkElement FindNamed(FrameworkElement element,string name)
+    {
+        if (element.Name == name) return element;
         Panel panel_ = element as Panel;
-        if (panel_ != null) foreach (FrameworkElement child_ in panel_.Children) if(HasNamed(child_,name))return true;
+        if (panel_ != null) foreach (FrameworkElement child_ in panel_.Children) {var match_=FindNamed(child_,name);if(match_!=null)return match_;}
         ContentControl content_ = element as ContentControl;
-        return content_ != null && content_.Content is FrameworkElement && HasNamed((FrameworkElement)content_.Content,name);
+        if(content_!=null && content_.Content is FrameworkElement)return FindNamed((FrameworkElement)content_.Content,name);
+        Decorator decorator_=element as Decorator;return decorator_!=null && decorator_.Child is FrameworkElement?FindNamed((FrameworkElement)decorator_.Child,name):null;
     }
     private static double Linear(byte channel)
     {
@@ -112,6 +118,43 @@ internal static class HoverTests
         }
         finally { alignment_.SetValue(null, originalAlignment_); }
         Check(SystemParameters.MenuDropAlignment == originalAlignment_, "Restore the process-local WPF menu alignment cache.");
+    }
+    private static void CheckExpandedWindow(QuotaWindow quota)
+    {
+        System.Drawing.Rectangle monitor_=System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+        Rect screen_=new Rect(monitor_.Left,monitor_.Top,monitor_.Width,monitor_.Height);
+        foreach(bool bottom_ in new[]{false,true})
+        {
+            using(var presenter_=new QuotaHoverPresenter())
+            {
+                presenter_.Surface.Opacity=0;
+                double scale_=1.5;
+                Rect bar_=new Rect(screen_.Left,bottom_?screen_.Bottom-72:screen_.Top,screen_.Width,72);
+                Rect ring_=new Rect(screen_.Left+screen_.Width/2-15,bar_.Top+20,30,30);
+                presenter_.SetAnchor(ring_,bar_,screen_,scale_);
+                presenter_.SetAppearance(new HoverAppearance { ContentWidth=460, DetailFontSize=17 });
+                presenter_.ShowAfterDelay("codex:5h","Codex · 五小时额度",quota,false,ring_.Left,ring_.Top,scale_);
+                PumpFor(380);
+                var view_=((Viewbox)presenter_.Surface.Content);
+                var card_=(QuotaCardView)view_.Child;
+                var native_=PresentationSource.FromVisual(presenter_.Surface) as HwndSource;
+                WindowBounds collapsed_;GetWindowRect(native_.Handle,out collapsed_);
+                card_.SetExpansionLevel(2);PumpFor(100);
+                WindowBounds full_;GetWindowRect(native_.Handle,out full_);
+                Check(full_.Bottom-full_.Top>collapsed_.Bottom-collapsed_.Top,"Native popup HWND actually grows on expansion.");
+                Check(full_.Top>=screen_.Top-1 && full_.Bottom<=screen_.Bottom+1 && full_.Left>=screen_.Left-1 && full_.Right<=screen_.Right+1,"Expanded HWND fits monitor bounds.");
+                Check(bottom_?Math.Abs(full_.Bottom-bar_.Top+8*scale_)<=2:Math.Abs(full_.Top-bar_.Bottom-8*scale_)<=2,"Expansion preserves the inward taskbar edge.");
+                foreach(string name_ in new[]{"TokenHeatmap","QuotaCardFooter","QuotaRefreshButton","QuotaSettingsButton","TokenExpansionToggle"})
+                {
+                    FrameworkElement element_=FindNamed(card_,name_);
+                    Point start_=element_.PointToScreen(new Point(0,0)),end_=element_.PointToScreen(new Point(element_.ActualWidth,element_.ActualHeight));
+                    Check(start_.X>=full_.Left-1 && start_.Y>=full_.Top-1 && end_.X<=full_.Right+1 && end_.Y<=full_.Bottom+1,"Expanded content fits actual HWND: "+name_);
+                }
+                card_.SetExpansionLevel(0);PumpFor(100);
+                WindowBounds restored_;GetWindowRect(native_.Handle,out restored_);
+                Check(Math.Abs((restored_.Bottom-restored_.Top)-(collapsed_.Bottom-collapsed_.Top))<=2,"Native HWND contracts after closing history.");
+            }
+        }
     }
     [STAThread]
     private static int Main()
@@ -177,7 +220,13 @@ internal static class HoverTests
             Rect secondaryBounds_ = QuotaHoverPresenter.ComputePopupBounds(new Rect(-1600, -1070, 24, 24), new Rect(-1920, -1080, 1920, 48), secondaryScreen_, popupSize_, 1);
             Check(secondaryScreen_.Contains(secondaryBounds_) && secondaryBounds_.Top == -1024, "Negative monitor coordinates preserve inward taskbar placement.");
 
+            Check(QuotaHoverPresenter.MonitorContentScale(3840,1)>QuotaHoverPresenter.MonitorContentScale(1920,1),"4K at equal DPI grows only moderately.");
+            Check(QuotaHoverPresenter.MonitorContentScale(3840,2)==QuotaHoverPresenter.MonitorContentScale(1920,1),"Equivalent logical resolution is not scaled twice.");
+            Check(QuotaHoverPresenter.MonitorContentScale(1920,1.5)<1,"Small logical display uses compact card.");
+            Size fit_=QuotaHoverPresenter.FitContent(new Size(460,600),new Size(500,400),1,42,38);
+            Check(fit_.Height+38<=400.01 && fit_.Width+42<=500 && Math.Abs(fit_.Width/fit_.Height-460.0/600)<.001,"Short displays shrink uniformly without clipping.");
             CheckActualPlacement(quota_);
+            CheckExpandedWindow(quota_);
 
             presenter_ = new QuotaHoverPresenter();
             presenter_.Surface.Opacity = 0;
@@ -193,31 +242,32 @@ internal static class HoverTests
             presenter_.ShowAfterDelay("五小时额度", quota_, true, 200, 300, 1.5);
             PumpFor(165);
             Check(presenter_.Popup.IsOpen && !presenter_.IsPending, "Same-ring updates do not postpone the initial hover delay.");
-            Check(presenter_.Popup.HorizontalOffset == 0 && presenter_.Popup.VerticalOffset == 0 && presenter_.Popup.PlacementRectangle.Top < 300,
+            Check(presenter_.Popup.HorizontalOffset == 0 && presenter_.Popup.VerticalOffset == 0 && presenter_.Popup.PlacementRectangle.Top >= 0,
                 "Fallback hover uses a physical screen origin with no DPI-dependent absolute offsets.");
             Check(Text((FrameworkElement)presenter_.Surface.Content).Contains("数据已过期"), "Pending data updates reach opened content.");
             presenter_.SetAnchor(topRing_, topBar_, screen_);
             Check(presenter_.Popup.PlacementRectangle.Top == 56, "An open card immediately follows its new top-taskbar anchor.");
-            Check(presenter_.Surface.DesiredSize.Width >= 490 && presenter_.Surface.DesiredSize.Width <= 510 && presenter_.Surface.DesiredSize.Height > 100, "Placement measures the compact popup including template padding and border.");
+            Check(presenter_.Surface.DesiredSize.Width > 200 && presenter_.Surface.DesiredSize.Height > 100, "Placement measures the compact popup including template padding and border.");
             HoverAppearance liveAppearance_ = new HoverAppearance { TitleFontSize = 15, ValueFontSize = 31, DetailFontSize = 17, ContentWidth = 420 };
             presenter_.SetAppearance(liveAppearance_);
             Check(presenter_.Popup.IsOpen && !presenter_.IsPending && presenter_.Popup.PlacementRectangle.Top == 56, "Live appearance changes remeasure the open popup without restarting delay or changing its anchored side.");
             double chromeWidth_ = presenter_.Surface.Padding.Left + presenter_.Surface.Padding.Right + presenter_.Surface.BorderThickness.Left + presenter_.Surface.BorderThickness.Right;
-            Check(Math.Abs(presenter_.Surface.DesiredSize.Width - (420 + chromeWidth_)) < .01, "Live custom width includes the actual template padding exactly once.");
+            Check(Math.Abs(presenter_.Surface.Width - (((Viewbox)presenter_.Surface.Content).Width + chromeWidth_)) < .01, "Live custom width includes the actual template padding exactly once.");
+            double customWidth_=presenter_.Surface.Width;
             liveAppearance_.ValueFontSize = 16;
             liveAppearance_.ContentWidth = 240;
             presenter_.Update("五小时额度", quota_, true);
-            Check(Math.Abs(presenter_.Surface.DesiredSize.Width - (420 + chromeWidth_)) < .01, "Presenter retains an independent appearance copy after callers mutate their settings object.");
+            Check(Math.Abs(presenter_.Surface.Width - customWidth_) < .01, "Presenter retains an independent appearance copy after callers mutate their settings object.");
             foreach (TextBlock block_ in Blocks((FrameworkElement)presenter_.Surface.Content))
                 if (block_.Name == "QuotaHoverRemaining") Check(block_.FontSize == 31, "Later data refresh retains the chosen quota text size.");
             presenter_.SetAppearance(null);
-            Check(Math.Abs(presenter_.Surface.DesiredSize.Width - (460 + chromeWidth_)) < .01, "Null appearance restores compact defaults immediately.");
+            Check(((QuotaCardView)((Viewbox)presenter_.Surface.Content).Child).Width == 460, "Null appearance restores compact defaults immediately.");
             presenter_.ShowAfterDelay("五小时额度", quota_, true, 1500, 900);
             Check(presenter_.Popup.PlacementRectangle.Top == 56, "Anchored placement ignores cursor movement over the same ring.");
             presenter_.SetAnchor(new Rect(100, 10, 24, 24), new Rect(0, 0, 300, 48), tinyScreen_);
-            ScrollViewer scroll_ = presenter_.Surface.Content as ScrollViewer;
+            Viewbox scroll_ = presenter_.Surface.Content as Viewbox;
             Matrix popupTransform_ = PresentationSource.FromVisual(presenter_.Surface).CompositionTarget.TransformToDevice;
-            Check(scroll_ != null && scroll_.VerticalScrollBarVisibility == ScrollBarVisibility.Auto && presenter_.Surface.MaxHeight * popupTransform_.M22 <= 164.01 && presenter_.Surface.MaxWidth * popupTransform_.M11 <= 300.01, "Small-screen cards provide scrolling within the available inward area at the popup's actual DPI.");
+            Check(scroll_ != null && scroll_.Stretch == Stretch.Uniform && presenter_.Surface.MaxHeight * popupTransform_.M22 <= 164.01 && presenter_.Surface.MaxWidth * popupTransform_.M11 <= 300.01, "Small-screen cards scale the entire content within the available inward area without a scrollbar.");
             presenter_.SetAnchor(topRing_, topBar_, screen_);
             foreach (string mode_ in new[] { "Light", "Dark", "Light" })
             {
@@ -241,27 +291,37 @@ internal static class HoverTests
             presenter_.RequestUsage = delegate { usageRequests_++; };
             presenter_.ShowAfterDelay("codex:5h", "Codex · 五小时额度", quota_, false, 200, 300);
             PumpFor(380);
-            var card_ = (QuotaCardView)((ScrollViewer)presenter_.Surface.Content).Content;
+            var card_ = (QuotaCardView)((Viewbox)presenter_.Surface.Content).Child;
             Check(usageRequests_ == 1 && card_.ExpansionLevel==0, "Codex opens collapsed and requests local data once.");
             var data_ = new TokenUsageSnapshot { Available = true };
             data_.Days[DateTime.Today.ToString("yyyy-MM-dd")] = new TokenTotals { Total = 128400 };
             presenter_.SetUsage(data_);
             int remembered_ = -1;
             presenter_.TokenExpansionChanged=delegate(int level) { remembered_=level; };
-            Button toggle_ = null;
-            foreach (UIElement child_ in card_.Children) if(child_ is Button) toggle_=(Button)child_;
+            Button toggle_ = FindNamed(card_,"TokenExpansionToggle") as Button;
+            double collapsedHeight_=presenter_.Surface.Height;
             Check(toggle_!=null && Text(card_).Contains("128.4k") && !Text(card_).Contains("近3天"),"Today-only has no historical row.");
-            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); PumpFor(60);
+            double middleHeight_=presenter_.Surface.Height;
+            Check(middleHeight_>collapsedHeight_,"Opening period totals increases actual popup height.");
             Check(card_.ExpansionLevel==1 && remembered_==1 && Text(card_).Contains("近3天") && !HasNamed(card_,"TokenHeatmap"),"Second level shows three totals without heatmap.");
-            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); PumpFor(60);
+            Check(presenter_.Surface.Height>middleHeight_,"Opening full heatmap increases actual popup height.");
             Check(card_.ExpansionLevel==2 && remembered_==2 && HasNamed(card_,"TokenHeatmap") && Text(card_).Contains("近3天") && !Text(card_).Contains("最近90天") && !Text(card_).Contains("颜色越明显"),"Third level shows heatmap without explanatory text.");
             presenter_.Update("codex:5h", "Codex · 五小时额度", quota_, false);
-            Check(Object.ReferenceEquals(card_, ((ScrollViewer)presenter_.Surface.Content).Content) && card_.ExpansionLevel==2, "Quota ticks retain the expanded card instance.");
+            Check(Object.ReferenceEquals(card_, ((Viewbox)presenter_.Surface.Content).Child) && card_.ExpansionLevel==2, "Quota ticks retain the expanded card instance.");
             UiTheme.Apply("Dark"); PumpFor(40);
-            card_ = (QuotaCardView)((ScrollViewer)presenter_.Surface.Content).Content;
+            card_ = (QuotaCardView)((Viewbox)presenter_.Surface.Content).Child;
             Check(card_.ExpansionLevel==2 && Text(card_).Contains("128.4k"), "Theme changes retain expansion and history.");
-            Grid footer_ = (Grid)card_.Children[card_.Children.Count - 1];
-            ((Button)footer_.Children[1]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Grid footer_ = (Grid)FindNamed(card_,"QuotaCardFooter");
+            Button settingsButton_=(Button)FindNamed(footer_,"QuotaSettingsButton"), refreshButton_=(Button)FindNamed(footer_,"QuotaRefreshButton"), expansionButton_=(Button)FindNamed(footer_,"TokenExpansionToggle");
+            Check(settingsButton_.Width==refreshButton_.Width && refreshButton_.Width==expansionButton_.Width && ((FrameworkElement)settingsButton_.Content).Width==((FrameworkElement)refreshButton_.Content).Width,"Every footer icon has identical size.");
+            Check(!HasNamed((FrameworkElement)FindNamed(card_,"TokenTodayRow"),"TokenExpansionToggle"),"Today row is not an expansion button.");
+            Grid totals_=(Grid)FindNamed(card_,"TokenPeriodTotals");
+            Check(totals_.Children[0] is StackPanel && ((StackPanel)totals_.Children[0]).HorizontalAlignment==HorizontalAlignment.Left && ((StackPanel)totals_.Children[1]).HorizontalAlignment==HorizontalAlignment.Center && ((StackPanel)totals_.Children[2]).HorizontalAlignment==HorizontalAlignment.Right,"Period totals align left, center and right.");
+            Grid heatmap_=(Grid)FindNamed(card_,"TokenHeatmap");
+            Check(Blocks(heatmap_).TrueForAll(x=>x.FontSize==13),"Month and weekday labels use the shared detail font.");
+            refreshButton_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(refreshedKey_ == "codex:5h", "Card refresh dispatches the current provider key.");
             presenter_.Close();
             presenter_.ShowAfterDelay("gemini:weekly", "Gemini · 周额度", quota_, false, 200, 300);
@@ -270,10 +330,11 @@ internal static class HoverTests
             presenter_.Close();
             presenter_.ShowAfterDelay("codex:weekly", "Codex · 周额度", quota_, false, 200, 300);
             PumpFor(380);
-            card_ = (QuotaCardView)((ScrollViewer)presenter_.Surface.Content).Content;
+            card_ = (QuotaCardView)((Viewbox)presenter_.Surface.Content).Child;
             Check(card_.ExpansionLevel==2,"Closed card and other providers do not forget Codex expansion.");
-            foreach(UIElement child_ in card_.Children) if(child_ is Button) toggle_=(Button)child_;
-            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            toggle_ = (Button)FindNamed(card_,"TokenExpansionToggle");
+            toggle_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); PumpFor(60);
+            Check(presenter_.Surface.Height<middleHeight_,"Closing heatmap restores natural popup height.");
             Check(card_.ExpansionLevel==0 && remembered_==0 && !Text(card_).Contains("近3天"),"Third click returns to today only.");
             TextBlock dateBlock_=Blocks(card_).Find(x=>x.Name=="QuotaResetDate");
             Check(dateBlock_!=null && dateBlock_.TextWrapping==TextWrapping.NoWrap,"Date does not wrap even on narrow displays.");

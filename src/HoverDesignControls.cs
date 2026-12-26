@@ -29,7 +29,7 @@ namespace CodexQuota
             Margin = new Thickness(0, 10, 0, 4);
             StackPanel panel_ = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
             Content = panel_;
-            TextBlock help_ = MakeText("字号和内容宽度以 DIP 为单位；输入或拖动后即时预览并保存。", 12);
+            TextBlock help_ = MakeText("字号和基准宽度以 DIP 为单位；实际卡片随屏幕分辨率及缩放比例自适应。输入或拖动后即时预览并保存。", 12);
             help_.Margin = new Thickness(0, 0, 0, 6);
             panel_.Children.Add(help_);
             AddEditor(panel_, "标题字号", "HoverTitle", 10, 20, 1,
@@ -38,7 +38,7 @@ namespace CodexQuota
                 () => settings.HoverValueFontSize, value_ => settings.HoverValueFontSize = value_);
             AddEditor(panel_, "明细字号", "HoverDetail", 10, 24, 1,
                 () => settings.HoverDetailFontSize, value_ => settings.HoverDetailFontSize = value_);
-            AddEditor(panel_, "内容宽度", "HoverWidth", 240, 600, 10,
+            AddEditor(panel_, "基准宽度", "HoverWidth", 240, 600, 10,
                 () => settings.HoverContentWidth, value_ => settings.HoverContentWidth = value_);
             WrapPanel presets_ = new WrapPanel { Margin = new Thickness(0, 3, 0, 8) };
             Button compact_ = new Button { Name = "HoverCompactPreset", Content = "紧凑（默认）", Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 8, 4) };
