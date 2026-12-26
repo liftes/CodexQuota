@@ -81,15 +81,29 @@ namespace CodexQuota
                 string key_=time_.LocalDateTime.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture); TokenTotals day_; if(!cursor.Days.TryGetValue(key_,out day_))cursor.Days[key_]=day_=new TokenTotals(); day_.Add(delta_);
             } catch (ArgumentException) {} catch (InvalidOperationException) {} catch (OverflowException) {}
         }
+        // Filter before UTF-8 decoding: most rollout lines contain no counters.
+        private static readonly byte[] tokenMarker = Encoding.ASCII.GetBytes("token_count");
+        private static bool HasTokenMarker(byte[] bytes, int length)
+        {
+            int end_ = length - tokenMarker.Length;
+            for (int i_ = 0; i_ <= end_; i_++)
+            {
+                if (bytes[i_] != tokenMarker[0]) continue;
+                int j_ = 1;
+                while (j_ < tokenMarker.Length && bytes[i_ + j_] == tokenMarker[j_]) j_++;
+                if (j_ == tokenMarker.Length) return true;
+            }
+            return false;
+        }
         // Byte offsets only advance past complete lines; never cache conversation content.
         private void ReadFile(FileInfo file,Cursor cursor,DateTime cutoff)
         {
             using(var stream_=new FileStream(file.FullName,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
             using(var line_=new MemoryStream()) {
                 stream_.Position=cursor.Offset; long pos_=cursor.Offset; bool skip_=false; byte[] buffer_=new byte[65536]; int count_;
-                long end_=stream_.Length;
+                long end_=Math.Min(stream_.Length,file.Length);
                 while(pos_<end_ && (count_=stream_.Read(buffer_,0,(int)Math.Min(buffer_.Length,end_-pos_)))>0) {
-                    for(int i_=0;i_<count_;i_++){byte b_=buffer_[i_];pos_++;if(b_==10){if(!skip_)ParseLine(cursor,Encoding.UTF8.GetString(line_.GetBuffer(),0,(int)line_.Length),cutoff);line_.SetLength(0);skip_=false;cursor.Offset=pos_;} else if(!skip_){if(line_.Length<2097152)line_.WriteByte(b_);else{line_.SetLength(0);skip_=true;}}}
+                    for(int i_=0;i_<count_;i_++){byte b_=buffer_[i_];pos_++;if(b_==10){if(!skip_ && HasTokenMarker(line_.GetBuffer(),(int)line_.Length))ParseLine(cursor,Encoding.UTF8.GetString(line_.GetBuffer(),0,(int)line_.Length),cutoff);line_.SetLength(0);skip_=false;cursor.Offset=pos_;} else if(!skip_){if(line_.Length<2097152)line_.WriteByte(b_);else{line_.SetLength(0);skip_=true;}}}
                 }
             }
         }
@@ -194,7 +208,7 @@ namespace CodexQuota
                 }
                 // Keep a recent session's cursor even when it has no token data.
                 // Old cursor records no longer contribute to the retained history.
-                if (cursor_.Days.Count == 0 && (cursor_.Modified <= 0 || cursor_.Modified > DateTime.MaxValue.Ticks || new DateTime(cursor_.Modified, DateTimeKind.Utc).ToLocalTime().Date < cutoff_))
+                if (cursor_.Days.Count == 0 && cursor_.Created < cutoff_.ToUniversalTime().Ticks && (cursor_.Modified <= 0 || cursor_.Modified > DateTime.MaxValue.Ticks || new DateTime(cursor_.Modified, DateTimeKind.Utc).ToLocalTime().Date < cutoff_))
                 { state.Index.Remove(entry_.Key); dirty_ = true; }
             }
             if (maintenanceDue_) state.LastMaintenanceDay = dayKey_;
@@ -223,7 +237,7 @@ namespace CodexQuota
                         try
                         {
                             var file_ = new FileInfo(name_);
-                            if (file_.LastWriteTime.Date < cutoff) continue;
+                            if (file_.LastWriteTime.Date < cutoff && file_.CreationTime.Date < cutoff && !state.Index.ContainsKey(file_.Name)) continue;
                             string id_ = file_.Name;
                             if (!visited_.Add(id_)) continue;
                             Cursor cursor_;

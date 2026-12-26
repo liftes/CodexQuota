@@ -71,6 +71,16 @@ internal static class TokenUsageTests
             Check(todayStore_.Maintain(At(day_.AddDays(1)),true).TodaySum(day_.AddDays(1))=="0","An explicit zero record remains a known zero.");
             Check(TokenUsageSnapshot.Format(1603270000L)=="1.6B" && TokenUsageSnapshot.Format(90000000)=="90M","Billions use B and millions retain M.");
             Check(new TokenUsageSnapshot().TodaySum(day_)=="--","Unknown today is not fabricated as zero.");
+            string splitRoot_ = Path.Combine(root_, "midnight");
+            Directory.CreateDirectory(Path.Combine(splitRoot_, "sessions"));
+            string splitFile_ = Path.Combine(splitRoot_, "sessions", "rollout-long.jsonl");
+            File.WriteAllText(splitFile_, Line(day_.AddSeconds(-1).ToUniversalTime(), 10000, 10000)+"\n");
+            var splitStore_ = new TokenUsageStore(splitRoot_, Path.Combine(root_, "split", "usage.json"));
+            splitStore_.Maintain(new DateTimeOffset(day_.AddSeconds(-1)), true);
+            File.AppendAllText(splitFile_, Line(day_.ToUniversalTime(), 10040, 40)+"\n");
+            File.SetLastWriteTime(splitFile_, day_.AddSeconds(-1));
+            var split_ = splitStore_.Maintain(new DateTimeOffset(day_), true);
+            Check(split_.TodaySum(day_)=="40" && split_.At(day_.AddDays(-1)).Total==10000, "Local midnight counts only the new UTC event delta despite stale file time.");
             string legacy_ = Path.Combine(root_,"cache","legacy.json");
             var oldIndex_ = new Dictionary<string,TokenUsageStore.Cursor>();
             var oldCursor_ = new TokenUsageStore.Cursor { Modified = At(day_).UtcDateTime.Ticks };

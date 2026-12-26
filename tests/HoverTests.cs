@@ -175,8 +175,8 @@ internal static class HoverTests
             Check(contentText_.Contains("50%"), "Time remaining percent uses server duration.");
             Check(contentText_.Contains(quota_.ResetsAt.Value.ToLocalTime().ToString("HH:mm:ss")), "Local reset time includes seconds.");
             Check(content_.DesiredSize.Width==460 && content_.DesiredSize.Height>150,"New card layout uses the expanded default width.");
-            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(24))=="1天 00:00:00" && QuotaCardView.FormatCountdown(TimeSpan.FromHours(23)+TimeSpan.FromSeconds(59))=="23:00:59", "Countdown changes format at midnight-length boundary.");
-            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(125)+TimeSpan.FromSeconds(3))=="5天 05:00:03","Weekly countdown splits days and hours.");
+            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(24))=="1-00:00:00" && QuotaCardView.FormatCountdown(TimeSpan.FromHours(23)+TimeSpan.FromSeconds(59))=="23:00:59", "Countdown changes format at midnight-length boundary.");
+            Check(QuotaCardView.FormatCountdown(TimeSpan.FromHours(125)+TimeSpan.FromSeconds(3))=="5-05:00:03","Weekly countdown splits days and hours.");
             var invalid_=new HoverAppearance{TitleFontSize=Double.NaN,ValueFontSize=Double.PositiveInfinity,ContentWidth=Double.NaN}.Normalize();
             Check(invalid_.TitleFontSize==16&&invalid_.ValueFontSize==34&&invalid_.ContentWidth==460,"Invalid appearance uses new defaults.");
             var custom_=QuotaHoverPresenter.BuildContent("Gemini · 周额度",quota_,true,now_,new HoverAppearance{ContentWidth=420,TitleFontSize=15,ValueFontSize=31,DetailFontSize=17});
@@ -296,6 +296,8 @@ internal static class HoverTests
             Check(usageRequests_ == 1 && card_.ExpansionLevel==0, "Codex opens collapsed and requests local data once.");
             var data_ = new TokenUsageSnapshot { Available = true };
             data_.Days[DateTime.Today.ToString("yyyy-MM-dd")] = new TokenTotals { Total = 128400 };
+            presenter_.SetUsage(new TokenUsageSnapshot { TodayCheckComplete=true });
+            Check(Text(card_).Contains("本机暂无记录"),"Missing events are not displayed as a zero charge.");
             presenter_.SetUsage(data_);
             int remembered_ = -1;
             presenter_.TokenExpansionChanged=delegate(int level) { remembered_=level; };

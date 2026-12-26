@@ -125,7 +125,7 @@ namespace CodexQuota
         public static string FormatCountdown(TimeSpan elapsed)
         {
             long seconds_ = (long)Math.Max(0, Math.Ceiling(elapsed.TotalSeconds));
-            string days_ = seconds_ >= 86400 ? (seconds_ / 86400).ToString(CultureInfo.InvariantCulture) + "天 " : "";
+            string days_ = seconds_ >= 86400 ? (seconds_ / 86400).ToString(CultureInfo.InvariantCulture) + "-" : "";
             return days_ + ((seconds_ / 3600) % 24).ToString("00", CultureInfo.InvariantCulture) + ":" + ((seconds_ / 60) % 60).ToString("00", CultureInfo.InvariantCulture) + ":" + (seconds_ % 60).ToString("00", CultureInfo.InvariantCulture);
         }
         public void Update(string label,QuotaWindow quota,bool stale,DateTimeOffset now,Color color,Color resetColor)
@@ -147,7 +147,7 @@ namespace CodexQuota
             bool changed_=!Object.ReferenceEquals(snapshot,usage)||usageDate!=day_;
             if(!changed_&&!force)return;
             usage=snapshot;usageDate=day_;
-            today.Text=snapshot==null?"读取中…":snapshot.TodaySum(day_);
+            today.Text=snapshot==null?"读取中…":snapshot.At(day_)==null?(snapshot.TodayCheckComplete?"本机暂无记录":"日志不可用"):snapshot.TodaySum(day_);
             history.Children.Clear();
             if(expansionLevel==0)return;
             Grid totals_=new Grid { Name="TokenPeriodTotals" };
