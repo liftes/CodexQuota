@@ -21,8 +21,8 @@ using Forms = System.Windows.Forms;
 
 [assembly: AssemblyTitle("CodexQuota")]
 [assembly: AssemblyDescription("Local Codex and Gemini quota rings for Windows 11")]
-[assembly: AssemblyVersion("0.9.1.0")]
-[assembly: AssemblyFileVersion("0.9.1.0")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
 
 namespace CodexQuota
 {
@@ -1479,7 +1479,7 @@ namespace CodexQuota
             UiTheme.Apply(settings.ThemeMode); isLight = UiTheme.IsLight;
             double availableWidth_ = Math.Max(280, SystemParameters.WorkArea.Width - 32);
             double availableHeight_ = Math.Max(160, SystemParameters.WorkArea.Height - 60);
-            details = new Window { Title = "CodexQuota v0.9.1 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
+            details = new Window { Title = "CodexQuota v1.0.0 · 额度与设置", Width = Math.Min(820, availableWidth_), Height = Math.Min(740, availableHeight_),
                 MinWidth = Math.Min(390, availableWidth_), MaxWidth = availableWidth_, MinHeight = Math.Min(420, availableHeight_), MaxHeight = availableHeight_,
                 ResizeMode = ResizeMode.CanResize, WindowStartupLocation = WindowStartupLocation.CenterScreen,
                 ShowInTaskbar = false, ShowActivated = !isRendering, Opacity = isRendering ? 0 : 1, Topmost = true, Background = new SolidColorBrush(isLight ? Color.FromRgb(246, 246, 246) : Color.FromRgb(35, 35, 35)),
@@ -2237,7 +2237,7 @@ namespace CodexQuota
         private static void RenderPreview(string outputPath)
         {
             StackPanel panel_ = new StackPanel { Width = 340, Background = new SolidColorBrush(Color.FromRgb(35, 35, 35)), Margin = new Thickness(0) };
-            TextBlock title_ = new TextBlock { Text = "CodexQuota · v0.9.1", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
+            TextBlock title_ = new TextBlock { Text = "CodexQuota · v1.0.0", Foreground = Brushes.Gainsboro, FontSize = 20, Margin = new Thickness(20, 18, 20, 8) };
             panel_.Children.Add(title_);
             panel_.Children.Add(new TextBlock { Text = "界面验证 · 以下为示例数据", Foreground = Brushes.DarkGray, FontSize = 12, Margin = new Thickness(20, 0, 20, 16) });
             foreach (string mode_ in new[] { "Label", "Percent", "ResetPercent", "None" })

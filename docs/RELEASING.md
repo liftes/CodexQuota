@@ -70,6 +70,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Package.ps1 -SkipBuild
 
 ## 使用标签自动创建发行草稿
 
+例外：正式版 `v1.0.0` 标签通过构建和测试后会直接公开发布为 Latest，其他标签按以下草稿流程处理。
+
 `.github/workflows/release.yml` 监听 `v*` 标签。它重新编译、运行测试、验证标签与实际 EXE 版本一致，再上传 ZIP、EXE、配置和校验文件到一个 **Draft release**。它使用 GitHub 给当前仓库提供的 `GITHUB_TOKEN`，不需要个人访问令牌或 Codex 登录信息。
 
 当前 EXE 的完整版本是 `0.7.1.0`，对应标签必须是 `v0.7.1`。`v0.7` 或与实际二进制版本不一致的标签会被拒绝。

@@ -69,7 +69,9 @@ Copyright (C) 2026 CodexQuota contributors.
 
 本项目依据 **GNU General Public License v3.0，仅第 3 版**（`GPL-3.0-only`）授权，完整条款见 [LICENSE](LICENSE)。任务栏附着思路参考 [TrafficMonitor](https://github.com/zhongyang219/TrafficMonitor)，本项目独立实现。Codex、Gemini 与 Antigravity 名称及相关商标归各自权利人所有。
 
-### 悬浮卡片与本机 Token 历史（v0.9.1）
+### 悬浮卡片与本机 Token 历史（v1.0.0）
+
+悬停热力图日期格可在今日用量行查看该日数据，移开恢复今日。重置日期按系统本地日历显示今天、明天或月日与星期；跨年保留年份，悬停日期可查看完整日期。
 
 悬停圆环即可查看统一样式的额度卡片、准确的本地重置日期时间和倒计时。卡片底部可打开设置或立即刷新对应数据源，刷新仍遵守现有频率限制。Codex 卡片可展开最近 3、7、30 天用量及 90 天热力图；Gemini / Antigravity 仅展示已有额度数据。
 

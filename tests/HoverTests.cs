@@ -171,6 +171,9 @@ internal static class HoverTests
             content_.Arrange(new Rect(new Point(), content_.DesiredSize));
             string contentText_ = Text(content_);
             Check(contentText_.Contains("72.5%") && contentText_.Contains("剩余"), "Large value shows the authoritative remaining quota.");
+            DateTime localDay_ = new DateTime(2026,12,29);
+            Check(QuotaCardView.ResetDate(localDay_,localDay_)=="今天" && QuotaCardView.ResetDate(localDay_.AddDays(1),localDay_)=="明天","Today and tomorrow follow local dates.");
+            Check(QuotaCardView.ResetDate(localDay_.AddDays(2),localDay_).StartsWith("12月31日") && QuotaCardView.ResetDate(localDay_.AddDays(3),localDay_.AddDays(2)).StartsWith("2027年01月01日"),"Year boundary takes precedence over tomorrow.");
             Check(contentText_.Contains("02:30:00"), "Countdown uses the supplied clock.");
             Check(contentText_.Contains("50%"), "Time remaining percent uses server duration.");
             Check(contentText_.Contains(quota_.ResetsAt.Value.ToLocalTime().ToString("HH:mm:ss")), "Local reset time includes seconds.");
@@ -296,6 +299,7 @@ internal static class HoverTests
             Check(usageRequests_ == 1 && card_.ExpansionLevel==0, "Codex opens collapsed and requests local data once.");
             var data_ = new TokenUsageSnapshot { Available = true };
             data_.Days[DateTime.Today.ToString("yyyy-MM-dd")] = new TokenTotals { Total = 128400 };
+            data_.Days[DateTime.Today.AddDays(-1).ToString("yyyy-MM-dd")] = new TokenTotals { Total = 54321 };
             presenter_.SetUsage(new TokenUsageSnapshot { TodayCheckComplete=true });
             Check(Text(card_).Contains("本机暂无记录"),"Missing events are not displayed as a zero charge.");
             presenter_.SetUsage(data_);
@@ -324,6 +328,19 @@ internal static class HoverTests
             Grid totals_=(Grid)FindNamed(card_,"TokenPeriodTotals");
             Check(totals_.Children[0] is StackPanel && ((StackPanel)totals_.Children[0]).HorizontalAlignment==HorizontalAlignment.Left && ((StackPanel)totals_.Children[1]).HorizontalAlignment==HorizontalAlignment.Center && ((StackPanel)totals_.Children[2]).HorizontalAlignment==HorizontalAlignment.Right,"Period totals align left, center and right.");
             Grid heatmap_=(Grid)FindNamed(card_,"TokenHeatmap");
+            Border yesterday_ = null;
+            foreach (var child_ in heatmap_.Children)
+            {
+                var cell_ = child_ as Border;
+                if (cell_ != null && Object.Equals(cell_.Tag, DateTime.Today.AddDays(-1))) yesterday_ = cell_;
+            }
+            var mouse_ = System.Windows.Input.Mouse.PrimaryDevice;
+            yesterday_.RaiseEvent(new System.Windows.Input.MouseEventArgs(mouse_,0){RoutedEvent=UIElement.MouseEnterEvent});
+            presenter_.Update("codex:5h", "Codex · 五小时额度", quota_, false);
+            var row_ = (Grid)FindNamed(card_,"TokenTodayRow");
+            Check(Text(row_).Contains("54.3k") && Text(row_).Contains(DateTime.Today.AddDays(-1).ToString("MM-dd")), "Hover shows historical values across clock ticks.");
+            yesterday_.RaiseEvent(new System.Windows.Input.MouseEventArgs(mouse_,0){RoutedEvent=UIElement.MouseLeaveEvent});
+            Check(Text(row_).Contains("今日") && Text(row_).Contains("128.4k"), "Mouse leave restores today's value.");
             Check(Blocks(heatmap_).TrueForAll(x=>x.FontSize==11),"Month and weekday labels use smaller independent text.");
             refreshButton_.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Check(refreshedKey_ == "codex:5h", "Card refresh dispatches the current provider key.");

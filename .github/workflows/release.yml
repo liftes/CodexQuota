@@ -1,4 +1,4 @@
-name: Prepare draft release
+name: Prepare Windows release
 
 on:
   push:
@@ -50,7 +50,7 @@ jobs:
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
-      - name: Create draft release with downloadable binaries
+      - name: Create release with downloadable binaries
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -83,5 +83,7 @@ jobs:
               'See README.md, CHANGELOG.md and docs/INSTALLATION.md in the tagged source for details.'
           )
           [IO.File]::WriteAllLines($notesPath_, $notes_, (New-Object Text.UTF8Encoding($false)))
-          & gh release create $env:RELEASE_TAG @assets_ --draft --verify-tag --title "CodexQuota $env:RELEASE_TAG" --notes-file $notesPath_
-          if ($LASTEXITCODE -ne 0) { throw 'Draft release creation failed. Check the CLI output and any existing release for this tag.' }
+          $options_ = @('--draft')
+          if ($env:RELEASE_TAG -ceq 'v1.0.0') { $options_ = @('--latest') }
+          & gh release create $env:RELEASE_TAG @assets_ @options_ --verify-tag --title "CodexQuota $env:RELEASE_TAG" --notes-file $notesPath_
+          if ($LASTEXITCODE -ne 0) { throw 'Release creation failed. Check the CLI output and any existing release for this tag.' }

@@ -11,7 +11,7 @@ namespace CodexQuota
 {
     public sealed class QuotaCardView : StackPanel
     {
-        private readonly TextBlock heading, value, date, clock, fraction, countdown, status, today, refreshStatus;
+        private readonly TextBlock heading, value, date, clock, fraction, countdown, status, usageLabel, today, refreshStatus;
         private readonly RingControl ring;
         private readonly StackPanel history;
         private readonly Button toggle, refresh;
@@ -56,7 +56,7 @@ namespace CodexQuota
                 Grid token_ = new Grid { Name="TokenTodayRow", Margin=new Thickness(0,3,0,0) };
                 token_.ColumnDefinitions.Add(new ColumnDefinition());
                 token_.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
-                token_.Children.Add(Text("Token 用量（今日）",appearance.DetailFontSize,false));
+                usageLabel=Text("Token 用量（今日）",appearance.DetailFontSize,false);token_.Children.Add(usageLabel);
                 today=Text("--",appearance.DetailFontSize,false);today.TextAlignment=TextAlignment.Right;Grid.SetColumn(today,1);token_.Children.Add(today);
                 Children.Add(token_);
                 history=new StackPanel{Visibility=expansionLevel==0?Visibility.Collapsed:Visibility.Visible,Margin=new Thickness(0,14,0,0)};Children.Add(history);
@@ -122,6 +122,32 @@ namespace CodexQuota
                 new Typeface(countdown.FontFamily,countdown.FontStyle,countdown.FontWeight,countdown.FontStretch),size_,Brushes.Black,VisualTreeHelper.GetDpi(countdown).PixelsPerDip);
             countdown.FontSize=Math.Max(9,Math.Min(size_,size_*countdown.ActualWidth/Math.Max(1,measured_.WidthIncludingTrailingWhitespace)));
         }
+        public static string ResetDate(DateTime reset, DateTime now)
+        {
+            if (reset.Year != now.Year) return reset.ToString("yyyy年MM月dd日 ddd", CultureInfo.GetCultureInfo("zh-CN"));
+            if (reset.Date == now.Date) return "今天";
+            if ((reset.Date - now.Date).Days == 1) return "明天";
+            return reset.ToString("MM月dd日 ddd", CultureInfo.GetCultureInfo("zh-CN"));
+        }
+
+        private void ShowUsageDay(DateTime day)
+        {
+            bool current_ = day == usageDate;
+            usageLabel.Text = current_ ? "Token 用量（今日）" : "Token 用量（" + day.ToString(day.Year == usageDate.Year ? "MM-dd" : "yyyy-MM-dd", CultureInfo.InvariantCulture) + "）";
+            today.Text = usage == null ? "读取中…" : usage.At(day) != null ? usage.TodaySum(day)
+                : !current_ ? "无记录" : usage.TodayCheckComplete ? "本机暂无记录" : "日志不可用";
+        }
+
+        private void OnDayEnter(object sender, System.Windows.Input.MouseEventArgs args)
+        {
+            ShowUsageDay((DateTime)((Border)sender).Tag);
+        }
+
+        private void OnDayLeave(object sender, System.Windows.Input.MouseEventArgs args)
+        {
+            ShowUsageDay(usageDate);
+        }
+
         public static string FormatCountdown(TimeSpan elapsed)
         {
             long seconds_ = (long)Math.Max(0, Math.Ceiling(elapsed.TotalSeconds));
@@ -132,7 +158,7 @@ namespace CodexQuota
         {
             if(lastLabel!=label||!Object.ReferenceEquals(lastQuota,quota)||lastStale!=stale){ lastLabel=label;lastQuota=quota;lastStale=stale;heading.Text=label;value.Text=quota==null?"额度未知":quota.RemainingPercent.ToString("0.#",CultureInfo.InvariantCulture)+"%";if(quota!=null){var suffix_=new Run("  剩余"){FontSize=appearance.DetailFontSize,FontWeight=FontWeights.Normal};suffix_.SetResourceReference(TextElement.ForegroundProperty,"QuotaTooltipSecondary");value.Inlines.Add(suffix_);}}
             accent=color;ring.Quota=quota;ring.IsStale=stale;ring.RemainingColor=color;ring.ResetColor=resetColor;ring.NowUtc=now;ring.InvalidateVisual();
-            bool known_=quota!=null&&quota.ResetsAt.HasValue;double? f_=QuotaDisplayFormatter.TimeRemainingFraction(quota,now);string dateText_=known_?quota.ResetsAt.Value.ToLocalTime().ToString("yyyy年MM月dd日 ddd",CultureInfo.GetCultureInfo("zh-CN")):"重置时间未知";if(date.Text!=dateText_){date.Text=dateText_;date.ToolTip=dateText_;FitDate();}clock.Text=known_?quota.ResetsAt.Value.ToLocalTime().ToString("HH:mm:ss"):"--:--:--";string remaining_=known_?FormatCountdown(quota.ResetsAt.Value-now):"--:--:--";if(countdown.Text!=remaining_){bool fit_=countdown.Text.Length!=remaining_.Length;countdown.Text=remaining_;if(fit_)FitCountdown();}fraction.Text="时间剩余 "+(f_.HasValue?(f_.Value*100).ToString("0.#")+"%":"--");
+            bool known_=quota!=null&&quota.ResetsAt.HasValue;double? f_=QuotaDisplayFormatter.TimeRemainingFraction(quota,now);string dateText_=known_?ResetDate(quota.ResetsAt.Value.LocalDateTime,now.LocalDateTime):"重置时间未知";if(date.Text!=dateText_){date.Text=dateText_;FitDate();}if(known_ && !Object.Equals(date.Tag,quota.ResetsAt.Value)){date.Tag=quota.ResetsAt.Value;date.ToolTip=quota.ResetsAt.Value.LocalDateTime.ToString("yyyy年MM月dd日 ddd",CultureInfo.GetCultureInfo("zh-CN"));}else if(!known_){date.Tag=null;date.ToolTip=null;}clock.Text=known_?quota.ResetsAt.Value.ToLocalTime().ToString("HH:mm:ss"):"--:--:--";string remaining_=known_?FormatCountdown(quota.ResetsAt.Value-now):"--:--:--";if(countdown.Text!=remaining_){bool fit_=countdown.Text.Length!=remaining_.Length;countdown.Text=remaining_;if(fit_)FitCountdown();}fraction.Text="时间剩余 "+(f_.HasValue?(f_.Value*100).ToString("0.#")+"%":"--");
             status.Text=(stale?"数据已过期 · 等待刷新  ":"")+(known_&&quota.ResetsAt.Value<=now?"等待服务器确认":quota!=null&&!known_?"未提供重置时间":"");status.Visibility=String.IsNullOrEmpty(status.Text)?Visibility.Collapsed:Visibility.Visible;
         }
         public void SetRefreshStatus(string text,bool busy)
@@ -147,7 +173,7 @@ namespace CodexQuota
             bool changed_=!Object.ReferenceEquals(snapshot,usage)||usageDate!=day_;
             if(!changed_&&!force)return;
             usage=snapshot;usageDate=day_;
-            today.Text=snapshot==null?"读取中…":snapshot.At(day_)==null?(snapshot.TodayCheckComplete?"本机暂无记录":"日志不可用"):snapshot.TodaySum(day_);
+            ShowUsageDay(day_);
             history.Children.Clear();
             if(expansionLevel==0)return;
             Grid totals_=new Grid { Name="TokenPeriodTotals" };
@@ -159,7 +185,7 @@ namespace CodexQuota
             history.Children.Add(totals_);
             if(expansionLevel==1)return;
             var heat_=new Grid { Name="TokenHeatmap", Margin=new Thickness(0,16,0,0) };heat_.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(appearance.HeatmapFontSize+8)});DateTime start_=day_.AddDays(-89);DateTime monday_=start_.AddDays(-((int)start_.DayOfWeek+6)%7);int weeks_=(int)((day_-monday_).TotalDays/7)+1;for(int i_=0;i_<weeks_;i_++)heat_.ColumnDefinitions.Add(new ColumnDefinition());for(int i_=0;i_<8;i_++)heat_.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});double cell_=Math.Max(5,Math.Min(24,(appearance.ContentWidth-appearance.HeatmapFontSize-8)/weeks_-4));
-            long[] levels_=snapshot==null?new long[0]:snapshot.Days.Values.Where(x=>x.Total>0).Select(x=>x.Total).OrderBy(x=>x).ToArray();for(int i_=0;i_<7;i_+=2){var t_=Text(new[]{"一","三","五","日"}[i_/2],appearance.HeatmapFontSize,true);t_.VerticalAlignment=VerticalAlignment.Center;Grid.SetRow(t_,i_+1);heat_.Children.Add(t_);}for(int w_=0;w_<weeks_;w_++){DateTime week_=monday_.AddDays(w_*7);if(w_==0||week_.AddDays(6).Month!=week_.AddDays(-1).Month){var m_=Text(week_.AddDays(6).Month+"月",appearance.HeatmapFontSize,true);m_.TextWrapping=TextWrapping.NoWrap;Grid.SetColumn(m_,w_+1);Grid.SetColumnSpan(m_,Math.Min(3,weeks_-w_));heat_.Children.Add(m_);}for(int d_=0;d_<7;d_++){DateTime dt_=week_.AddDays(d_);if(dt_<start_||dt_>day_)continue;TokenTotals n_=snapshot==null?null:snapshot.At(dt_);int level_=n_==null||n_.Total==0?0:Math.Min(4,1+4*Array.BinarySearch(levels_,n_.Total)/Math.Max(1,levels_.Length));var b_=new Border{Width=cell_,Height=cell_,Margin=new Thickness(2),CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Center,Opacity=n_==null?.35:1};b_.SetResourceReference(Border.BackgroundProperty,"QuotaTooltipBorder");if(level_>0)b_.Background=new SolidColorBrush(Color.FromArgb((byte)(55+level_*50),accent.R,accent.G,accent.B));if(dt_==day_){b_.BorderThickness=new Thickness(1);b_.SetResourceReference(Border.BorderBrushProperty,"QuotaTooltipText");}b_.ToolTip=dt_.ToString("yyyy-MM-dd")+"  "+(n_==null?"无可用记录":n_.Total.ToString("N0")+" Tokens  · 输入 "+n_.Input.ToString("N0")+" · 输出 "+n_.Output.ToString("N0"));Grid.SetRow(b_,d_+1);Grid.SetColumn(b_,w_+1);heat_.Children.Add(b_);}}history.Children.Add(heat_);
+            long[] levels_=snapshot==null?new long[0]:snapshot.Days.Values.Where(x=>x.Total>0).Select(x=>x.Total).OrderBy(x=>x).ToArray();for(int i_=0;i_<7;i_+=2){var t_=Text(new[]{"一","三","五","日"}[i_/2],appearance.HeatmapFontSize,true);t_.VerticalAlignment=VerticalAlignment.Center;Grid.SetRow(t_,i_+1);heat_.Children.Add(t_);}for(int w_=0;w_<weeks_;w_++){DateTime week_=monday_.AddDays(w_*7);if(w_==0||week_.AddDays(6).Month!=week_.AddDays(-1).Month){var m_=Text(week_.AddDays(6).Month+"月",appearance.HeatmapFontSize,true);m_.TextWrapping=TextWrapping.NoWrap;Grid.SetColumn(m_,w_+1);Grid.SetColumnSpan(m_,Math.Min(3,weeks_-w_));heat_.Children.Add(m_);}for(int d_=0;d_<7;d_++){DateTime dt_=week_.AddDays(d_);if(dt_<start_||dt_>day_)continue;TokenTotals n_=snapshot==null?null:snapshot.At(dt_);int level_=n_==null||n_.Total==0?0:Math.Min(4,1+4*Array.BinarySearch(levels_,n_.Total)/Math.Max(1,levels_.Length));var b_=new Border{Width=cell_,Height=cell_,Margin=new Thickness(2),CornerRadius=new CornerRadius(2),HorizontalAlignment=HorizontalAlignment.Center,Opacity=n_==null?.35:1};b_.SetResourceReference(Border.BackgroundProperty,"QuotaTooltipBorder");if(level_>0)b_.Background=new SolidColorBrush(Color.FromArgb((byte)(55+level_*50),accent.R,accent.G,accent.B));if(dt_==day_){b_.BorderThickness=new Thickness(1);b_.SetResourceReference(Border.BorderBrushProperty,"QuotaTooltipText");}b_.Tag=dt_;b_.MouseEnter+=OnDayEnter;b_.MouseLeave+=OnDayLeave;b_.ToolTip=dt_.ToString("yyyy-MM-dd")+"  "+(n_==null?"无可用记录":n_.Total.ToString("N0")+" Tokens  · 输入 "+n_.Input.ToString("N0")+" · 输出 "+n_.Output.ToString("N0"));Grid.SetRow(b_,d_+1);Grid.SetColumn(b_,w_+1);heat_.Children.Add(b_);}}history.Children.Add(heat_);
         }
     }
 }
