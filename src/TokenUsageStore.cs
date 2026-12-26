@@ -21,6 +21,8 @@ namespace CodexQuota
     public sealed class TokenUsageSnapshot
     {
         public Dictionary<string,TokenTotals> Days = new Dictionary<string,TokenTotals>();
+        public TimeZoneInfo Zone = TimeZoneInfo.Local;
+        public DateTime DayAt(DateTimeOffset instant) { return TimeZoneInfo.ConvertTime(instant, Zone).Date; }
         public bool Available;
         public DateTimeOffset? LastCheckedAt;
         public bool LastCheckComplete;
@@ -46,11 +48,14 @@ namespace CodexQuota
             public Cursor(){ Days=new Dictionary<string,TokenTotals>(); }
         }
         private readonly string root, cache;
+        private readonly TimeZoneInfo zone;
+        private DateTime DayAt(DateTimeOffset instant) { return TimeZoneInfo.ConvertTime(instant, zone).Date; }
         private readonly JavaScriptSerializer serializer = new JavaScriptSerializer { MaxJsonLength = Int32.MaxValue, RecursionLimit=64 };
         public const int RetentionDays = 90;
         public sealed class CacheState
         {
             public int Version { get; set; }
+            public string ZoneId { get; set; }
             public string LastCheckedDay { get; set; }
             public string LastMaintenanceDay { get; set; }
             public long LastCheckedUtcTicks { get; set; }
@@ -61,8 +66,8 @@ namespace CodexQuota
             public CacheState() { Version = 1; Index = new Dictionary<string,Cursor>(StringComparer.OrdinalIgnoreCase); }
         }
         private CacheState state;
-        public TokenUsageStore(string root,string cache){this.root=root;this.cache=cache;}
-        public static TokenUsageStore ForCurrentUser(string cacheRoot) { string home_=Environment.GetEnvironmentVariable("CODEX_HOME"); if(String.IsNullOrWhiteSpace(home_)) home_=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex"); return new TokenUsageStore(home_,Path.Combine(cacheRoot,"Usage","DailyUsage.json")); }
+        public TokenUsageStore(string root,string cache,TimeZoneInfo zone=null){this.root=root;this.cache=cache;this.zone=zone??TimeZoneInfo.Local;}
+        public static TokenUsageStore ForCurrentUser(string cacheRoot, TimeZoneInfo zone) { string home_=Environment.GetEnvironmentVariable("CODEX_HOME"); if(String.IsNullOrWhiteSpace(home_)) home_=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),".codex"); return new TokenUsageStore(home_,Path.Combine(cacheRoot,"Usage","DailyUsage.json"),zone); }
         private static IDictionary<string,object> Map(object v){return v as IDictionary<string,object>;}
         private static object Read(IDictionary<string,object> d,string k){object v_;return d!=null && d.TryGetValue(k,out v_) ? v_:null;}
         private static long Number(IDictionary<string,object> d,string k){try{return Math.Max(0,Convert.ToInt64(Read(d,k),CultureInfo.InvariantCulture));}catch{return 0;}}
@@ -77,8 +82,8 @@ namespace CodexQuota
                 if(total_==null || Read(total_,"total_tokens")==null)return;
                 DateTimeOffset time_; if(!DateTimeOffset.TryParse(Convert.ToString(Read(e_,"timestamp"),CultureInfo.InvariantCulture),CultureInfo.InvariantCulture,DateTimeStyles.RoundtripKind,out time_))return;
                 var current_=Totals(total_); TokenTotals delta_=cursor.Last==null || current_.Total<cursor.Last.Total ? (last_!=null?Totals(last_):current_) : current_.Delta(cursor.Last);
-                cursor.Last=current_; if(delta_.Total<0 || (delta_.Total==0 && current_.Total!=0) || time_.LocalDateTime.Date<cutoff)return;
-                string key_=time_.LocalDateTime.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture); TokenTotals day_; if(!cursor.Days.TryGetValue(key_,out day_))cursor.Days[key_]=day_=new TokenTotals(); day_.Add(delta_);
+                cursor.Last=current_; if(delta_.Total<0 || (delta_.Total==0 && current_.Total!=0) || DayAt(time_)<cutoff)return;
+                string key_=DayAt(time_).ToString("yyyy-MM-dd",CultureInfo.InvariantCulture); TokenTotals day_; if(!cursor.Days.TryGetValue(key_,out day_))cursor.Days[key_]=day_=new TokenTotals(); day_.Add(delta_);
             } catch (ArgumentException) {} catch (InvalidOperationException) {} catch (OverflowException) {}
         }
         // Filter before UTF-8 decoding: most rollout lines contain no counters.
@@ -162,7 +167,10 @@ namespace CodexQuota
         public TokenUsageSnapshot Maintain(DateTimeOffset now, bool reconcile, bool refreshToday = false, int minimumTodayIntervalSeconds = 60)
         {
             LoadCache();
-            DateTime today_ = now.LocalDateTime.Date;
+            // Legacy caches used the Windows local calendar. Never mix daily buckets across zones.
+            if ((state.ZoneId ?? TimeZoneInfo.Local.Id) != zone.Id) state = new CacheState();
+            state.ZoneId = zone.Id;
+            DateTime today_ = DayAt(now);
             string dayKey_ = today_.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             DateTime cutoff_ = today_.AddDays(1 - RetentionDays);
             string cutoffKey_ = cutoff_.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
@@ -187,7 +195,7 @@ namespace CodexQuota
                 state.LastTodayCheckedUtcTicks = now.UtcDateTime.Ticks;
             }
             bool dirty_ = false;
-            var snapshot_ = new TokenUsageSnapshot { Available = state.Index.Count > 0 || state.LastCheckComplete, LastCheckComplete = state.LastCheckComplete, TodayCheckComplete = state.TodayCheckComplete };
+            var snapshot_ = new TokenUsageSnapshot { Zone = zone, Available = state.Index.Count > 0 || state.LastCheckComplete, LastCheckComplete = state.LastCheckComplete, TodayCheckComplete = state.TodayCheckComplete };
             if (state.LastCheckedUtcTicks > 0 && state.LastCheckedUtcTicks <= DateTime.MaxValue.Ticks)
                 snapshot_.LastCheckedAt = new DateTimeOffset(state.LastCheckedUtcTicks, TimeSpan.Zero);
             if (state.LastTodayCheckedUtcTicks > 0 && state.LastTodayCheckedUtcTicks <= DateTime.MaxValue.Ticks)
@@ -208,7 +216,7 @@ namespace CodexQuota
                 }
                 // Keep a recent session's cursor even when it has no token data.
                 // Old cursor records no longer contribute to the retained history.
-                if (cursor_.Days.Count == 0 && cursor_.Created < cutoff_.ToUniversalTime().Ticks && (cursor_.Modified <= 0 || cursor_.Modified > DateTime.MaxValue.Ticks || new DateTime(cursor_.Modified, DateTimeKind.Utc).ToLocalTime().Date < cutoff_))
+                if (cursor_.Days.Count == 0 && (cursor_.Created <= 0 || cursor_.Created > DateTime.MaxValue.Ticks || DayAt(new DateTimeOffset(cursor_.Created, TimeSpan.Zero)) < cutoff_) && (cursor_.Modified <= 0 || cursor_.Modified > DateTime.MaxValue.Ticks || DayAt(new DateTimeOffset(cursor_.Modified, TimeSpan.Zero)) < cutoff_))
                 { state.Index.Remove(entry_.Key); dirty_ = true; }
             }
             if (maintenanceDue_) state.LastMaintenanceDay = dayKey_;
@@ -237,7 +245,7 @@ namespace CodexQuota
                         try
                         {
                             var file_ = new FileInfo(name_);
-                            if (file_.LastWriteTime.Date < cutoff && file_.CreationTime.Date < cutoff && !state.Index.ContainsKey(file_.Name)) continue;
+                            if (DayAt(file_.LastWriteTimeUtc) < cutoff && DayAt(file_.CreationTimeUtc) < cutoff && !state.Index.ContainsKey(file_.Name)) continue;
                             string id_ = file_.Name;
                             if (!visited_.Add(id_)) continue;
                             Cursor cursor_;

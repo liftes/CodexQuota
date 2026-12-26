@@ -143,7 +143,7 @@ namespace CodexQuota
         public void UpdateUsage(TokenUsageSnapshot snapshot, bool force=false)
         {
             if(today==null)return;
-            DateTime day_=DateTime.Today;
+            DateTime day_=snapshot==null?DateTime.Today:snapshot.DayAt(DateTimeOffset.UtcNow);
             bool changed_=!Object.ReferenceEquals(snapshot,usage)||usageDate!=day_;
             if(!changed_&&!force)return;
             usage=snapshot;usageDate=day_;

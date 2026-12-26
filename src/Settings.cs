@@ -32,6 +32,7 @@ namespace CodexQuota
         public bool AdaptivePolling { get; set; }
         public bool HideFullscreen { get; set; }
         public string DisplayMode { get; set; }
+        public string TokenTimeZoneId { get; set; }
         public bool ShowTokenUsage {get;set;}
         public bool ShowCardRing {get;set;}
         public int TokenExpansionLevel { get; set; }
@@ -68,7 +69,7 @@ namespace CodexQuota
             TrackColor = "#FF9398A1"; TrackOpacity = 0.25; CenterDisplay = "Label";
             ThemeMode = "System"; ShowResetRing = true; ResetRingPlacement = "Outer";
             ResetColor = "#FF78A6CD"; AdaptivePolling = true; HideFullscreen = true; DisplayMode = "Taskbar";
-            ShowTokenUsage=true; ShowCardRing=true; HoverTitleFontSize = 16; HoverValueFontSize = 34; HoverDetailFontSize = 13; HoverContentWidth = 460;
+            TokenTimeZoneId="China Standard Time"; ShowTokenUsage=true; ShowCardRing=true; HoverTitleFontSize = 16; HoverValueFontSize = 34; HoverDetailFontSize = 13; HoverContentWidth = 460;
             DisplayProviders = "Codex";
             ShowCodex = true; ShowAntigravity = false; ShowGemini = false;
             CodexFiveHourMode = "Auto"; AntigravityFiveHourMode = "Auto"; GeminiFiveHourMode = "Auto";

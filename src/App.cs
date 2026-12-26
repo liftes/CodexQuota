@@ -90,6 +90,20 @@ namespace CodexQuota
         private TaskbarHost taskbarHost;
         private QuotaHoverPresenter hoverPresenter;
         private TokenUsageStore tokenStore;
+        private TimeZoneInfo tokenZone;
+        private TimeZoneInfo TokenZone
+        {
+            get
+            {
+                if (tokenZone == null)
+                {
+                    foreach (var zone_ in TimeZoneInfo.GetSystemTimeZones())
+                        if (zone_.Id == settings.TokenTimeZoneId) { tokenZone = zone_; break; }
+                    if (tokenZone == null) tokenZone = TimeZoneInfo.FindSystemTimeZoneById("China Standard Time");
+                }
+                return tokenZone;
+            }
+        }
         private TokenUsageSnapshot tokenUsageSnapshot;
         private TextBlock tokenUsageLogText;
         private bool tokenReading;
@@ -101,7 +115,8 @@ namespace CodexQuota
         {
             if (isRendering || isClosing || tokenReading || settings == null) return;
             DateTimeOffset now_ = DateTimeOffset.Now;
-            DateTime day_ = now_.Date;
+            TimeZoneInfo zone_ = TokenZone;
+            DateTime day_ = TimeZoneInfo.ConvertTime(now_, zone_).Date;
             bool reconcile_ = settings.ShowTokenUsage && IsCodexEnabled();
             bool viewing_ = (hoverPresenter != null && hoverPresenter.Popup.IsOpen && (hoverPresenter.CurrentKey ?? "").StartsWith("codex:", StringComparison.Ordinal)) || (tokenUsageLogText != null && tokenUsageLogText.IsVisible);
             int interval_ = manual ? 15 : saverActive ? 300 : 60;
@@ -114,8 +129,10 @@ namespace CodexQuota
             if (refreshToday_) tokenTodayAttempt = now_;
             try
             {
-                if (tokenStore == null) tokenStore = TokenUsageStore.ForCurrentUser(UserSettings.DataDirectory);
-                var data_ = await Task.Run(() => tokenStore.Maintain(now_, reconcile_, refreshToday_, interval_));
+                if (tokenStore == null) tokenStore = TokenUsageStore.ForCurrentUser(UserSettings.DataDirectory, zone_);
+                var store_ = tokenStore;
+                var data_ = await Task.Run(() => store_.Maintain(now_, reconcile_, refreshToday_, interval_));
+                if (store_ != tokenStore) return;
                 if (data_.LastTodayCheckedAt.HasValue && data_.LastTodayCheckedAt.Value > tokenTodayAttempt) tokenTodayAttempt = data_.LastTodayCheckedAt.Value;
                 tokenUsageSnapshot = data_;
                 if (!isClosing)
@@ -125,7 +142,7 @@ namespace CodexQuota
                 }
             }
             catch (Exception) { if (tokenUsageLogText != null) tokenUsageLogText.Text = "Token 日志读取失败；可稍后重试。"; }
-            finally { tokenReading = false; }
+            finally { tokenReading = false; if (tokenStore == null && zone_ != TokenZone) UpdateTokenUsage(true); }
         }
         private void UpdateTokenUsageLog()
         {
@@ -135,10 +152,10 @@ namespace CodexQuota
             string latestDay_ = null;
             foreach (string day_ in data_.Days.Keys)
                 if (String.CompareOrdinal(day_, latestDay_) > 0) latestDay_ = day_;
-            tokenUsageLogText.Text = "今日用量：" + (data_.At(DateTime.Today) == null ? "暂无本机记录" : data_.TodaySum(DateTime.Today))
+            tokenUsageLogText.Text = "今日用量：" + (data_.At(data_.DayAt(DateTimeOffset.UtcNow)) == null ? "暂无本机记录" : data_.TodaySum(data_.DayAt(DateTimeOffset.UtcNow)))
                 + "\n最近记录日期：" + (latestDay_ ?? "无")
-                + "\n今日上次核对：" + (data_.LastTodayCheckedAt.HasValue ? data_.LastTodayCheckedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "尚未核对")
-                + "\n历史上次核对：" + (data_.LastCheckedAt.HasValue ? data_.LastCheckedAt.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "尚未核对")
+                + "\n今日上次核对：" + (data_.LastTodayCheckedAt.HasValue ? TimeZoneInfo.ConvertTime(data_.LastTodayCheckedAt.Value, data_.Zone).ToString("yyyy-MM-dd HH:mm:ss zzz") : "尚未核对")
+                + "\n历史上次核对：" + (data_.LastCheckedAt.HasValue ? TimeZoneInfo.ConvertTime(data_.LastCheckedAt.Value, data_.Zone).ToString("yyyy-MM-dd HH:mm:ss zzz") : "尚未核对")
                 + "\n读取状态：" + (data_.TodayCheckComplete ? "本机日志核对完成" : "日志缺失或读取不完整")
                 + "\n数据来源：本机 Codex 会话日志，不包含未同步到本机的会话。";
         }
@@ -1490,6 +1507,37 @@ namespace CodexQuota
             StackPanel logPanel_ = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
             tokenUsageLogText = new TextBlock { TextWrapping = TextWrapping.Wrap, LineHeight = 18 };
             tokenUsageLogText.SetResourceReference(TextBlock.ForegroundProperty, "QuotaTooltipSecondary");
+            var zones_ = TimeZoneInfo.GetSystemTimeZones();
+            var names_ = new string[zones_.Count];
+            int selectedZone_ = 0;
+            for (int i_ = 0; i_ < zones_.Count; i_++)
+            {
+                names_[i_] = zones_[i_].DisplayName;
+                if (zones_[i_].Id == TokenZone.Id) selectedZone_ = i_;
+            }
+            ComboBox zoneChoice_ = AddChoice(logPanel_, "Token 统计时区（每日 00:00 分界）", names_, selectedZone_);
+            zoneChoice_.Name = "TokenTimeZone";
+            zoneChoice_.MaxDropDownHeight = 300;
+            Button applyZone_ = MakeButton("应用时区并重算本机记录");
+            applyZone_.IsEnabled = false;
+            zoneChoice_.SelectionChanged += delegate {
+                applyZone_.IsEnabled = zoneChoice_.SelectedIndex >= 0 && zones_[zoneChoice_.SelectedIndex].Id != TokenZone.Id;
+            };
+            applyZone_.Click += delegate {
+                tokenZone = zones_[zoneChoice_.SelectedIndex];
+                settings.TokenTimeZoneId = tokenZone.Id;
+                SaveSettings();
+                applyZone_.IsEnabled = false;
+                tokenStore = null;
+                tokenUsageSnapshot = null;
+                tokenMaintenanceDay = tokenReconciliationDay = DateTime.MinValue;
+                tokenTodayAttempt = DateTimeOffset.MinValue;
+                if (hoverPresenter != null) hoverPresenter.SetUsage(null);
+                tokenUsageLogText.Text = "按新时区核对本机日志中…";
+                UpdateTokenUsage(true);
+            };
+            logPanel_.Children.Add(applyZone_);
+            AddText(logPanel_, "仅影响 Token 统计。切换时按现有日志重算，已删除的日志无法重建。", 11);
             logPanel_.Children.Add(tokenUsageLogText);
             Button refreshLog_ = MakeButton("核对本机 Token 日志");
             refreshLog_.Margin = new Thickness(0, 6, 0, 0);
